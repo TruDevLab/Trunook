@@ -37,6 +37,7 @@ buttons.
 | Hover | Mini view: what's playing and when the next meeting is |
 | Click or swipe down | The whole home screen |
 | Swipe up | Collapse it again |
+| Swipe up with two fingers on a notification | Dismiss it |
 | Press and hold | A ring: circles of every function fan out — lead your hand and let go |
 | Right-click | The same ring, but it stays: click a circle, click past it to close |
 
@@ -44,7 +45,9 @@ buttons.
 
 A collapsed notch still speaks: while a timer runs it shows the count, while
 the coffee cup is on it shows the time left, and before a meeting it counts
-down to it. Clicking that strip takes you straight to its panel.
+down to it. Clicking that strip takes you straight to its panel. Labeled tabs
+under the mini view switch between music, a meeting and keep-awake when
+several are available.
 
 **By keyboard and out loud.** Every panel has its own shortcut, Settings is
 walkable with Tab, and icon captions are read by VoiceOver. The system's
@@ -78,6 +81,11 @@ commands — one in the 1×1 size. Select text in another window, click
 
 ## Features
 
+Settings now has 31 tabs in five collapsible groups and a search field. Find
+Codex in AI and automation, or window management in Tools. The day timeline
+centers the current moment, with past and upcoming events. Type a question
+directly in the AI home tile and press Enter to send it.
+
 ### The day and time
 
 - **Calendar.** The month with week numbers and the chosen day's plans right
@@ -88,13 +96,13 @@ commands — one in the 1×1 size. Select text in another window, click
   stand side by side in columns, and a "now" line runs across. Before
   a meeting the notch warns you ahead of time and counts the minutes down.
   Today's tasks are picked up from Things 3.
-- **Online meetings.** While a call is running, hovering gives you the
-  microphone, camera, screen sharing, raise hand and leave — in Telemost,
-  Google Meet, Zoom and Teams in the browser, and in the Telemost and Zoom
-  apps as well (Zoom gives microphone, camera and sharing). The record button is there too: it captures
-  both you and the others, speech is turned into text on your own Mac and
-  becomes a note — a title, a summary and the tasks as a separate list, with
-  the recording attached. Recording needs macOS 26 and is off by default.
+- **Device activity.** When the camera or microphone is in use, or macOS
+  reports a screen or system-audio capture, a single blinking red dot
+  appears on the left of the compact notch. Click to see the observed
+  duration, available app details, and system settings.
+- **Audio notes.** ⌃⌥R records the microphone, transcribes speech on your
+  Mac, and creates a note with a summary, tasks, and attached audio.
+  Requires macOS 26 and is off by default.
 - **Notifications you can answer.** The pill under the notch no longer only
   tells you things — it asks: a reminder that has come due can be completed
   or snoozed for fifteen minutes, a finished timer extended or restarted,
@@ -121,7 +129,12 @@ commands — one in the 1×1 size. Select text in another window, click
 - **A shelf for files.** Drop files on the notch and they land on the shelf;
   drag one into any window and the file moves there. Over the notch you can
   drop a file straight into a zone: zip or unzip it, put an iCloud link on
-  the clipboard, send it to the Trash.
+  the clipboard, convert files, or send them to the Trash.
+  Convert from a file's context menu or convert the whole shelf. Images,
+  documents, PDFs, video and audio are converted with macOS tools and
+  installed converters (Pages, Keynote, Numbers, LibreOffice, pandoc,
+  ffmpeg, libwebp, ImageMagick). Results are saved beside their originals
+  under free names and added to the shelf.
 - **Notes.** A multi-line field with formatting and checklists; the model
   comes up with the title. A list with word search, export to Markdown, and
   up to three notes pinned to the top; the list shows as rows or tiles, and
@@ -181,7 +194,9 @@ commands — one in the 1×1 size. Select text in another window, click
 ### What's going on around you
 
 - **Music.** Track, artwork, playback controls and a progress line along the
-  island's outline. Works with any player — the data comes from the system.
+  island's outline. Data comes from players that publish it to macOS. Qobuz
+  for macOS also supports track information, artwork, pause and track
+  switching. Seeking is unavailable for this source.
   Swipe with two fingers to change tracks; skip 10 seconds back or forward
   with the buttons in the mini view. When nothing is playing, tapping the
   Music tile or the “Nothing playing” row in the mini view opens the player
@@ -192,6 +207,9 @@ commands — one in the 1×1 size. Select text in another window, click
 - **Weather and power.** An icon with the temperature in the corner of the
   panel or as a tile, pills when the weather changes and when the charger is
   plugged in.
+- **System events.** Audio device changes, low Bluetooth battery, a
+  disconnected macOS VPN profile, and external drives. Open the relevant
+  settings, reveal the drive in Finder, or eject it from the notification.
 - **System load.** CPU, memory and disk as bars; clicking opens Activity
   Monitor.
 - **News digest.** Set the topics and the schedule and the model collects up
@@ -252,6 +270,11 @@ commands — one in the 1×1 size. Select text in another window, click
   minutes to eight hours — or no limit; while the cup is on, the time left
   shows in the notch itself. Optionally the Mac stays awake with the lid
   closed too — macOS asks for an administrator password for that.
+- **Coffee while AI works.** The display stays awake automatically while
+  a connected agent is working. When it finishes, a notification shows how
+  long it took and offers to return to the app. Codex and Ollama are detected
+  automatically; connect Claude Code, Cursor, OpenCode and Kimi in AI agents.
+  Manual keep-awake sessions retain their own duration.
 - **Keyboard cleaning.** Locks the keyboard for 30, 60 or 90 seconds — wipe
   it without typing anything. The mouse keeps working: the notch shows the
   countdown and an Unlock button. Needs Accessibility access.
@@ -351,7 +374,9 @@ sudo xattr -r -c /Applications/Trunook.app
 The welcome window walks you through the basic setup: mark what you will
 use, and you only see the steps you need — the notch look, calendars and
 meeting reminders, weather and breaks, the model, a home screen built from
-your choice, and permissions. Any step can be skipped.
+your choice, and permissions. Labeled step groups let you jump to the page
+you need, and the feature guide is organized into thematic tabs. Any step
+can be skipped.
 
 ### After that it updates itself
 
@@ -369,8 +394,8 @@ to be cleared again. The check can be turned off.
 - **A MacBook with a hardware notch.** The island lives in it; it can be
   shown on external monitors with the Screens setting, but there is no notch
   there.
-- **macOS 14 or newer.** Glass needs macOS 26, and so does conversation
-  recording; below that the app works without them.
+- **macOS 14 or newer.** Glass needs macOS 26, and so do audio
+  notes; below that the app works without them.
 - **To build** — the Command Line Tools.
 - **For the model** — [Ollama](https://ollama.com), which the app installs
   itself. Your own OpenAI-compatible server or a cloud key work too.

@@ -12,7 +12,8 @@ struct ShelfDropZoneTests {
         #expect(ShelfDropZone.at(x: 0, width: width, inset: inset) == .shelf)
         #expect(ShelfDropZone.at(x: 30, width: width, inset: inset) == .shelf)
         #expect(ShelfDropZone.at(x: 150, width: width, inset: inset) == .archive)
-        #expect(ShelfDropZone.at(x: 250, width: width, inset: inset) == .share)
+        #expect(ShelfDropZone.at(x: 220, width: width, inset: inset) == .share)
+        #expect(ShelfDropZone.at(x: 300, width: width, inset: inset) == .convert)
         #expect(ShelfDropZone.at(x: 430, width: width, inset: inset) == .trash)
         #expect(ShelfDropZone.at(x: 999, width: width, inset: inset) == .trash)
     }
@@ -138,7 +139,7 @@ struct BreakTrackerTests {
         #expect(activity.duration == .infinity)
         #expect(activity.isInteractive)
         #expect(ActivityView.answer(for: .breakReminder(.rest))?.count == 2)
-        #expect(ActivityView.isDismissable(.countdownReached(title: "Отпуск")))
+        #expect(ActivityView.sideButtonCount(.countdownReached(title: "Отпуск"), notesEnabled: true) == 0)
     }
 
     @Test("Обычные сценки кота — без напоминаний")

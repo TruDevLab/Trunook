@@ -229,6 +229,6 @@ private extension NotchPresentation {
     static var все: [NotchPresentation] {
         [.collapsed, .chip, .activity, .preview, .swiping, .voice,
          .expanded, .clipboard, .assistant, .shelf, .timer,
-         .monitor, .teleprompter, .caffeine, .keyboardLock, .notes]
+         .monitor, .privacy, .teleprompter, .caffeine, .keyboardLock, .notes]
     }
 }

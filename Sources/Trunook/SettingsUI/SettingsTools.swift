@@ -239,6 +239,7 @@ extension SettingsView {
                         set: { settings.shelfEnabled = $0; onHotKeysChanged() }
                     ))
                     hint(t("Ведите файлы на чёлку — вырез раскроется полкой. Оттуда их вытаскивают в любое окно."))
+                    hint(t("Перетащите файл в раздел «Конвертация» или выберите формат через меню файла на полке. Доступные форматы зависят от установленных программ."))
                 }
                 .accessibilityElement(children: .combine)
 
@@ -353,42 +354,68 @@ extension SettingsView {
         }
     }
 
-    /// Чашка кофе. Живёт в «Инструментах»: её включают руками, как таймер
-    /// и полку, — а стояла она в «Общих» просто потому, что туда попала.
     var caffeineCard: some View {
-        Group {
-                // Выбор срока отсюда ушёл: он появился в самой панели чашки —
-                // там же, где отсчёт и кнопка «Выключить». Настройка «что
-                // предлагать по умолчанию» пережила появление живого выбора
-                // и стала лишней: решение одно, а мест, где его принимают,
-                // стало два. Осталось то, чего в вырезе нет, — сам показ.
-                section(t("Чашка кофе"), icon: "cup.and.saucer") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle(t("Чашка кофе"), isOn: settings.binding(\.caffeineEnabled))
-                        hint(t("Пока включена, экран не гаснет. Срок задаётся нажатием по чашке."))
-                        hint(t("Удержание не переживает перезапуск приложения."))
-                    }
-                    .accessibilityElement(children: .combine)
-                }
+        section(t("Чашка кофе"), icon: "cup.and.saucer") {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(t("Чашка кофе"), isOn: settings.binding(\.caffeineEnabled))
+                hint(t("Пока включена, экран не гаснет. Срок задаётся нажатием по чашке."))
+                hint(t("Ручное удержание не переживает перезапуск приложения."))
+            }
+            .accessibilityElement(children: .combine)
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(t("Включать кофе на время работы ИИ"), isOn: settings.binding(\.autoCaffeineForAI))
+                    .disabled(!settings.caffeineEnabled)
+                hint(t("Экран остаётся активным, пока ИИ работает. После завершения автоматическое удержание снимается."))
+            }
+            .accessibilityElement(children: .combine)
+            HStack {
+                Text(t("ИИ-агенты"))
+                Spacer()
+                Button(t("Настроить")) { selection.select(.agents) }
+            }
         }
     }
 
-    /// Что **вызывают руками**: буфер, полка, таймер, нагрузка, телесуфлер,
-    /// чашка.
-    ///
-    /// Шесть карточек — не перегрузка: у каждой один-два переключателя
-    /// и сочетание клавиш. Вместе выходит короче прежних «Общих», где было
-    /// десять переключателей и двенадцать пояснений.
-    var toolsSection: some View {
-        Group {
-            clipboardSection
-            shelfSection
-            windowSnapCard
-            windowSwitcherCard
-            timerSection
-            monitorSection
-            teleprompterSection
-            caffeineCard
+    var agentIntegrationsCard: some View {
+        section(t("ИИ-агенты"), icon: "sparkles") {
+            Toggle(t("Сообщать о завершении работы ИИ"), isOn: settings.binding(\.agentWorkNotices))
+            HStack {
+                Text(t("Чашка кофе"))
+                Spacer()
+                Button(t("Настроить")) { selection.select(.caffeine) }
+            }
+            let automaticEnabled = settings.agentWorkNotices || (settings.caffeineEnabled && settings.autoCaffeineForAI)
+            ForEach(["Codex", "Ollama"], id: \.self) { agent in
+                HStack {
+                    Text(agent)
+                    Spacer()
+                    Label(automaticEnabled ? t("Автоматически") : t("Выключено"),
+                          systemImage: automaticEnabled ? "checkmark.circle.fill" : "minus.circle")
+                        .foregroundStyle(automaticEnabled ? Palette.positive : SettingsStyle.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let binary = Bundle.main.executableURL?.path ?? "/Applications/Trunook.app/Contents/MacOS/Trunook"
+            ForEach(AgentHookIntegration.allCases.filter { $0.isInstalled(home: home) }, id: \.self) { integration in
+                let connected = integration.isConnected(home: home, binary: binary)
+                HStack {
+                    Text(integration.title)
+                    Spacer()
+                    Button(connected ? t("Отключить") : t("Подключить")) {
+                        do {
+                            try integration.setConnected(!connected, home: home, binary: binary,
+                                template: Bundle.main.resourceURL?.appendingPathComponent("integrations/trunook.js"))
+                            settings.objectWillChange.send()
+                        } catch {
+                            let alert = NSAlert(error: error)
+                            alert.runModal()
+                        }
+                    }
+                }
+            }
+            hint(t("Подключения DeskPet также работают. После подключения перезапустите агент, чтобы загрузились новые хуки."))
         }
     }
+
 }

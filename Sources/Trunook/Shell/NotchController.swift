@@ -13,6 +13,8 @@ final class NotchController {
     let music = MusicClient()
     let activities = ActivityCenter(settings: .shared)
     let battery = BatteryMonitor()
+    let systemEvents = SystemEventMonitor()
+    let agentWork = AgentWorkMonitor()
     let calendar = CalendarService()
     /// Состояние мини-календаря: листаемый месяц, выбранный день и событие
     /// на правке. Заводится здесь же, потому что читает ту же службу.
@@ -21,7 +23,7 @@ final class NotchController {
     let ring = QuickRing()
     let things = ThingsService()
     let commands = CommandRunner()
-    let meeting = MeetingService()
+    let privacy = PrivacyMonitor()
     let clipboard = ClipboardService()
     let assistant = AssistantSession()
     let weather = WeatherService()
@@ -118,6 +120,7 @@ final class NotchController {
     /// Отдельное окно приёма файлов: сам вырез принимать их не может,
     /// он живёт выше уровня перетаскивания. Устройство — в `ShelfDropWindow`.
     private let shelfDrop = ShelfDropWindow()
+    private var shelfConversionTask: ConvertTask?
 
     /// Вызывается кнопкой настроек в раскрытой панели.
     var onOpenSettings: (() -> Void)?
@@ -241,15 +244,17 @@ final class NotchController {
         // Экран отпускаем явно: система сделала бы это и сама вместе
         // с процессом, но полагаться на это, когда выключение штатное,
         // незачем.
+        agentWork.stop()
         wake.releaseLidNow()
         wake.disable()
         keyboardLock.unlock()
         HotKeyCenter.shared.stop()
         battery.stop()
+        systemEvents.stop()
         music.stop()
         calendar.stop()
         things.stop()
-        meeting.stop()
+        privacy.stop()
         clipboard.stop()
         weather.stop()
         timer.stop()
@@ -260,6 +265,7 @@ final class NotchController {
         alerts.stop()
         calendarObservation = nil
         thingsObservation = nil
+        shelfConversionTask?.cancel()
         shelfDrop.hide()
         host.hide()
     }
@@ -394,10 +400,13 @@ final class NotchController {
         isDormant = dormant
         if dormant {
             clipboard.pause()
-            meeting.stop()
+            privacy.stop()
+            systemEvents.stop()
+            activities.removeSystemNotices { _ in true }
         } else {
             clipboard.resume()
-            meeting.start()
+            privacy.start()
+            systemEvents.start()
         }
         DebugLog.write(dormant ? "сон: опросы остановлены" : "сон: опросы возобновлены")
     }
@@ -448,6 +457,16 @@ final class NotchController {
             guard case .trackChanged? = self.activities.current?.kind else { return false }
             return self.notchSnapshot.presentation == .activity && self.host.visibleRectContainsCursor
         }
+        input.activityForDismissal = { [weak self] in
+            guard let self, self.activities.current != nil else { return nil }
+            let snapshot = self.notchSnapshot
+            guard snapshot.presentation == .activity, self.host.visibleRectContainsCursor else { return nil }
+            return snapshot.content.activity?.id
+        }
+        input.onDismissActivity = { [weak self] id in
+            guard let self, let activity = self.activities.current, activity.id == id else { return }
+            self.dismissActivity(activity)
+        }
         input.onOverlayHover = { [weak self] location in self?.router.updateHover(at: location) }
         input.onDismissOverlay = { [weak self] cause in self?.dismissOverlay(cause) }
         input.onOverlayKey = { [weak self] event in self?.handleOverlayKey(event) ?? false }
@@ -472,6 +491,11 @@ final class NotchController {
         input.onDragChanged = { [weak self] dragging in
             guard let self else { return }
             self.shelfDrop.isArmed = dragging && self.input.isDraggingData
+        }
+        input.onPrimaryDown = { [weak self] point in self?.beginWindowDrag(at: point) }
+        input.onPrimaryUp = { [weak self] point in self?.finishWindowSnap(at: point) }
+        input.onPrimaryDrag = { [weak self] point in
+            self?.updateWindowSnap(at: point)
         }
         // То, что пересчитывается по времени, а не по событию.
         input.onTick = { [weak self] in
@@ -529,6 +553,23 @@ final class NotchController {
             self?.activities.present(kind)
         }
         battery.start()
+        systemEvents.onEvent = { [weak self] notice in self?.activities.present(.systemNotice(notice)) }
+        systemEvents.onVolumeUnmount = { [weak self] url in
+            self?.activities.removeSystemNotices { notice in
+                guard case let .disk(volume) = notice else { return false }
+                return volume.url.standardizedFileURL == url.standardizedFileURL
+            }
+        }
+        systemEvents.start()
+        agentWork.onWorking = { [weak self] working in
+            guard let self else { return }
+            self.wake.setAutomaticWork(working && self.settings.caffeineEnabled && self.settings.autoCaffeineForAI)
+        }
+        agentWork.onNotice = { [weak self] notice in
+            guard let self, self.settings.agentWorkNotices else { return }
+            self.activities.present(.systemNotice(.agent(notice)))
+        }
+        syncAgentWork()
 
         music.onTrackChanged = { [weak self] track in
             guard let self, self.settings.showTrackChanges else { return }
@@ -629,10 +670,6 @@ final class NotchController {
             self.assistant.highlightedAnswerAction = nil
             NotchHintTracker.shared.focus(nil)
         }
-        meeting.onCopiedLink = { [weak self] _ in
-            self?.activities.present(.command(text: t("Ссылка встречи в буфере"), state: .done))
-        }
-
         clipboard.onCopy = { [weak self] entry in
             guard let self, self.settings.clipboardShowsChip else { return }
             // Пока история открыта, плашка не нужна: список и так обновился
@@ -769,7 +806,11 @@ final class NotchController {
 
         calendar.start()
         things.start()
-        meeting.start()
+        privacy.localMicrophoneActive = { [weak self] in
+            guard let self else { return false }
+            return self.recorder.phase.isRecording || self.voice.listener.isListening || self.dictation.isListening
+        }
+        privacy.start()
         clipboard.start()
 
         obsidian.onNotesChanged = { [weak self] in
@@ -1112,6 +1153,7 @@ final class NotchController {
         // полку докладывают файлы, и целиться в полоску по чёлке при этом
         // было бы издевательством.
         shelfDrop.isPinnedOpen = overlay == .shelf
+        if overlay != .shelf, shelfConversionTask == nil { state.shelfConversion = nil }
         updateWindowInteractivity()
         host.updateInteractiveRect()
     }
@@ -1216,7 +1258,7 @@ final class NotchController {
             // две встречи при месте под три — третье время отбрасывалось.
             events: Array(calendar.upcoming.prefix(NotchMetrics.maxVisibleEvents)),
             taskCount: things.todayTitles.count,
-            meetingActions: meeting.availableActions.count,
+            privacy: privacy.usages,
             clipboardRows: clipboard.entries.count,
             assistantTranscript: assistant.transcript,
             assistantIsStreaming: assistant.isStreaming,
@@ -1239,7 +1281,7 @@ final class NotchController {
             // Пока держат файлы, полка во весь рост — ровно под окно приёма,
             // которое раздаётся под полную сетку: разделы узнаются по месту
             // курсора, и мишень не должна быть меньше панели.
-            shelfCount: state.isShelfDropTarget
+            shelfCount: state.isShelfDropTarget || state.shelfConversion != nil
                 ? ShelfPanel.columns * ShelfPanel.visibleRows
                 : shelf.items.count,
             notesRows: NotesPanel.rows(count: notes.shown.count, layout: notes.layout),
@@ -2361,15 +2403,14 @@ final class NotchController {
         }
     }
 
-    /// Отладка: плашка встречи с четырьмя кнопками — самая узкая из живых.
-    func debugMeetingFour() {
-        meeting.debugShow([.microphone, .camera, .record, .leave], for: 9)
-        input.hold(seconds: 8)
-        setHovered(true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            guard let self, self.state.isHovered else { return }
-            self.setHovered(false)
-        }
+    func debugPrivacyDemo() {
+        router.close()
+        if state.isHovered { setHovered(false) }
+        privacy.debugShow()
+    }
+
+    func debugPrivacyPanel() {
+        router.toggle(.privacy)
     }
 
     /// Ответить на плашку, которая ждёт ответа, — без мыши.
@@ -2456,16 +2497,32 @@ final class NotchController {
         activities.dismiss()
     }
 
-    func askAssistant() {
+    func askAssistant(target: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
         guard settings.ollamaEnabled || settings.notesEnabled else { return }
         dismissConfirmActivity()
         // Без модели разговаривать не с кем — панель открывается сразу
         // заметкой, иначе человек упёрся бы в пустую область ответа.
         if !settings.ollamaEnabled { draft.setMode(.note) }
         armAgent()
-        assistant.ask(target: NSWorkspace.shared.frontmostApplication)
+        assistant.ask(target: target)
         router.set(.assistant)
         takeKeyboard()
+    }
+
+    /// Вопрос, набранный в плитке главного экрана: панель команд открывается
+    /// и сразу отправляет его — тем же путём, что Enter в её собственном
+    /// поле, со всеми его правилами («/», «@», заметки). Отдельной дороги
+    /// к модели у плитки нет: две дороги однажды разошлись бы.
+    func askAssistant(question: String) {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard settings.ollamaEnabled, !text.isEmpty else { return }
+        // Цель вставки — приложение, из которого пришли к плитке, а не
+        // нынешнее переднее: щелчок в поле уже сделал активным нас.
+        askAssistant(target: homeFieldTarget)
+        homeFieldTarget = nil
+        draft.question = text
+        DebugLog.write("модель: вопрос из плитки главного экрана")
+        sendDraft()
     }
 
     // MARK: - Указания через «@»
@@ -2976,6 +3033,27 @@ final class NotchController {
             self.draft.focusNote()
         }
     }
+
+    /// Клавиатура — полю плитки главного экрана.
+    ///
+    /// Отдельно от `takeKeyboard`: тот вдобавок отдаёт фокус полю заметки,
+    /// если панель стоит на заметке, — а здесь фокус уже у поля плитки,
+    /// по нему и щёлкнули.
+    private func takeKeyboardForHome() {
+        // Запоминается до активации, как цель вставки у истории буфера:
+        // после неё передним будет уже Trunook, и «Вставить» в ответе
+        // ушла бы в нас же. Себя целью не берём — тогда вставка идёт туда,
+        // где фокус окажется сам.
+        let front = NSWorkspace.shared.frontmostApplication
+        homeFieldTarget = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            ? nil
+            : front
+        NSApp.activate(ignoringOtherApps: true)
+        host.makeKey()
+    }
+
+    /// Откуда пришли к полю плитки «Вопрос к ИИ» — туда уйдёт вставка ответа.
+    private var homeFieldTarget: NSRunningApplication?
 
     /// Сменить режим панели.
     ///
@@ -4172,6 +4250,13 @@ final class NotchController {
     /// Для этого нажатия окно уже искали: искать на каждом тике — дёргать
     /// чужое приложение десять раз в секунду.
     private var draggedWindowLooked = false
+    private var draggedWindowElement: AXUIElement?
+    private var resolvingDraggedWindow = false
+    private var nextWindowProbe = Date.distantPast
+    private var nextWindowResolve = Date.distantPast
+    /// Быстро отпустили окно на чёлке, пока ждём Универсальный доступ.
+    private var snapReleasePoint: CGPoint?
+    private let windowResolveQueue = DispatchQueue(label: "com.trunook.window-snap", qos: .userInitiated)
     /// Окно, которое раскладываем: несомое или отпущенное над чёлкой.
     private var snapWindow: AXUIElement?
     /// Плитки раскладок по всему экрану и контур будущего окна — не в вырезе.
@@ -4188,7 +4273,7 @@ final class NotchController {
 
     /// На каждом тике: несут ли окно, не пора ли показать раскладки
     /// и не отпустили ли его над ними.
-    private func updateWindowSnap() {
+    private func updateWindowSnap(at cursor: CGPoint = NSEvent.mouseLocation) {
         // Накладку закрыли снаружи — щелчком мимо, другой панелью: разметка
         // уходит вместе с ней.
         if snapScreen.isShown, state.overlay != .windowSnap { closeWindowSnap() }
@@ -4197,45 +4282,78 @@ final class NotchController {
             updateWindowSlot()
             return
         }
-        let pressed = NSEvent.pressedMouseButtons & 1 != 0
-        guard pressed else {
-            finishWindowSnap()
+        guard input.isPrimaryPressed else {
+            finishWindowSnap(at: cursor)
             return
         }
-        guard settings.windowSnapEnabled, input.isDragging else { return }
+        guard settings.windowSnapEnabled, input.isDragging, !input.isDraggingData else { return }
         if !draggedWindowLooked {
-            draggedWindowLooked = true
-            // Под курсором, а не в точке нажатия: окно едет вместе с курсором,
-            // а от точки нажатия быстрый рывок уносит его за один тик.
-            draggedWindow = DraggedWindow(pressedAt: NSEvent.mouseLocation)
+            // Подстраховка, если глобальный монитор пропустил нажатие.
+            beginWindowDrag(at: cursor)
         }
         guard let window = draggedWindow else { return }
-        window.refresh()
+        if !window.isMoving, Date() >= nextWindowProbe {
+            nextWindowProbe = Date().addingTimeInterval(0.05)
+            window.refresh()
+        }
         guard window.isMoving else { return }
 
-        if !snapScreen.isShown, isNearNotch(NSEvent.mouseLocation) {
-            // Поверх того, с чем работают руками, раскладки не открываем.
-            guard state.overlay == nil else { return }
-            openWindowSnap(for: window.element)
-        }
+        resolveDraggedWindow(window)
+        tryOpenWindowSnap(at: cursor)
         updateWindowSlot()
     }
 
-    /// Курсор у чёлки: над ней или чуть ниже, на её ширину с запасом.
-    ///
-    /// Не у самой кромки: окно, задержанное у верхнего края, система понимает
-    /// как жест и открывает Mission Control — раскладки должны открыться
-    /// раньше, чем курсор туда дойдёт.
-    private func isNearNotch(_ point: CGPoint) -> Bool {
-        guard let notch = host.geometry?.notchRect else { return false }
-        let zone = CGRect(x: notch.minX - 60, y: notch.minY - 60, width: notch.width + 120, height: notch.height + 60)
-        return zone.contains(point)
+    private func beginWindowDrag(at point: CGPoint) {
+        resetWindowDrag()
+        guard settings.windowSnapEnabled, !snapScreen.isShown else { return }
+        draggedWindowLooked = true
+        draggedWindow = DraggedWindow(pressedAt: point)
     }
 
-    private func openWindowSnap(for element: AXUIElement) {
-        guard let geometry = host.geometry else { return }
+    private func resetWindowDrag() {
+        draggedWindow = nil
+        draggedWindowLooked = false
+        draggedWindowElement = nil
+        resolvingDraggedWindow = false
+        nextWindowProbe = .distantPast
+        nextWindowResolve = .distantPast
+        snapReleasePoint = nil
+    }
+
+    private func resolveDraggedWindow(_ window: DraggedWindow) {
+        guard draggedWindowElement == nil, !resolvingDraggedWindow, Date() >= nextWindowResolve else { return }
+        resolvingDraggedWindow = true
+        windowResolveQueue.async { [weak self] in
+            let element = window.resolve()
+            DispatchQueue.main.async {
+                guard let self, self.draggedWindow === window else { return }
+                self.resolvingDraggedWindow = false
+                self.nextWindowResolve = Date().addingTimeInterval(0.3)
+                self.draggedWindowElement = element
+                if let release = self.snapReleasePoint {
+                    self.tryOpenWindowSnap(at: release)
+                    if self.snapScreen.isShown { self.snapScreen.enterClickMode() }
+                    self.resetWindowDrag()
+                } else if self.input.isPrimaryPressed {
+                    self.tryOpenWindowSnap(at: NSEvent.mouseLocation)
+                }
+            }
+        }
+    }
+
+    private func tryOpenWindowSnap(at point: CGPoint) {
+        // Поверх того, с чем работают руками, раскладки не открываем.
+        guard settings.windowSnapEnabled, !input.isDraggingData, !snapScreen.isShown,
+              state.overlay == nil, let element = draggedWindowElement,
+              let geometry = host.geometryForWindowSnap(at: point) else { return }
+        openWindowSnap(for: element, on: geometry)
+    }
+
+    private func openWindowSnap(for element: AXUIElement, on target: NotchGeometry? = nil) {
+        guard let geometry = target ?? host.geometry else { return }
         fillPicker.close()
         snapWindow = element
+        host.activate(geometry.displayID)
         // Накладка держит вырез занятым: мини-вид не раскроется под разметкой,
         // пока курсор над чёлкой. Сама она в вырезе ничего не рисует.
         router.set(.windowSnap)
@@ -4272,16 +4390,30 @@ final class NotchController {
 
     /// Кнопку отпустили. Над плиткой — окно ложится по ней, над отменой —
     /// остаётся где было, над чёлкой — разметка ждёт щелчка.
-    private func finishWindowSnap() {
+    private func finishWindowSnap(at point: CGPoint) {
         // Нажатия не было — и заканчивать нечего. Иначе отпущенная кнопка
         // закрывала бы раскладки на каждом тике, кто бы их ни открыл.
-        guard draggedWindowLooked else { return }
-        defer {
-            draggedWindow = nil
-            draggedWindowLooked = false
+        guard draggedWindowLooked, snapReleasePoint == nil else { return }
+        if !snapScreen.isShown, let window = draggedWindow,
+           settings.windowSnapEnabled, !input.isDraggingData,
+           state.overlay == nil, host.geometryForWindowSnap(at: point) != nil {
+            // Быстрый рывок и отпускание могли целиком уложиться между тиками.
+            window.refresh()
+            if window.isMoving {
+                tryOpenWindowSnap(at: point)
+                if !snapScreen.isShown {
+                    resolveDraggedWindow(window)
+                    if resolvingDraggedWindow {
+                        snapReleasePoint = point
+                        return
+                    }
+                }
+            }
         }
+        defer { resetWindowDrag() }
         guard snapScreen.isShown else { return }
-        switch snapScreen.target(at: NSEvent.mouseLocation) {
+        guard snapScreen.contains(point) else { closeWindowSnap(); return }
+        switch snapScreen.target(at: point) {
         case let .slot(slot)?:
             applyWindowSnap(slot)
         case .cancel?:
@@ -4588,12 +4720,45 @@ final class NotchController {
             answerCall(invite, accept: yes)
         case let .external(notice):
             answerExternal(notice, yes: yes)
+        case let .systemNotice(notice):
+            answerSystemNotice(notice, primary: yes)
         case let .meeting(item, _):
             guard yes, let url = item.link?.url else { return }
             activities.dismiss()
             join(url)
         default:
             break
+        }
+    }
+
+    private func answerSystemNotice(_ notice: SystemNotice, primary: Bool) {
+        guard case let .systemNotice(current)? = activities.current?.kind, current == notice else { return }
+        activities.dismiss()
+        if case let .agent(work) = notice {
+            if primary { work.open() }
+            return
+        }
+        if let url = notice.settingsURL {
+            if primary { NSWorkspace.shared.open(url) }
+            return
+        }
+        guard case let .disk(volume) = notice else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard volume.isMounted else {
+                DispatchQueue.main.async { self?.activities.present(.command(text: t("Диск уже отключён"), state: .failed)) }
+                return
+            }
+            if primary {
+                DispatchQueue.main.async { NSWorkspace.shared.open(volume.url) }
+                return
+            }
+            do {
+                try NSWorkspace.shared.unmountAndEjectDevice(at: volume.url)
+                DispatchQueue.main.async { self?.activities.present(.command(text: t("Диск извлечён"), state: .done)) }
+            } catch {
+                DebugLog.write("диск: извлечение не удалось: \(error.localizedDescription)")
+                DispatchQueue.main.async { self?.activities.present(.command(text: t("Не удалось извлечь диск"), state: .failed)) }
+            }
         }
     }
 
@@ -4617,7 +4782,17 @@ final class NotchController {
     }
 
     /// Включить или выключить входящие и звонки вслед за настройками.
+    private func syncAgentWork() {
+        let auto = settings.caffeineEnabled && settings.autoCaffeineForAI
+        if auto || settings.agentWorkNotices { agentWork.start() } else { agentWork.stop() }
+        wake.setAutomaticWork(auto && agentWork.isWorking)
+    }
+
     private func syncSources() {
+        syncAgentWork()
+        if !settings.agentWorkNotices {
+            activities.removeSystemNotices { if case .agent = $0 { return true }; return false }
+        }
         if settings.inboxEnabled != inboxWasEnabled {
             inboxWasEnabled = settings.inboxEnabled
             inboxWasEnabled ? inbox.start() : inbox.stop()
@@ -4661,9 +4836,10 @@ final class NotchController {
     /// из уведомления он не исполняет: за кнопку нажимает человек,
     /// но содержимое кнопки пришло снаружи.
     private func answerExternal(_ notice: ExternalNotice, yes: Bool) {
+        guard case let .external(current)? = activities.current?.kind, current.id == notice.id else { return }
         activities.dismiss()
         Haptics.tap(.levelChange)
-        waitingNotice = nil
+        if waitingNotice?.id == notice.id { waitingNotice = nil }
         let action = yes ? notice.actions.first : notice.actions.dropFirst().first
         guard let action else { return }
         // «Показать превью» — письмо прямо здесь, а не ответ: решать,
@@ -4758,9 +4934,10 @@ final class NotchController {
         // разговор: пока на него не ответили, круг помощника стоит.
         // Присланное снаружи держит чужой скрипт. Перерыв не держит никого,
         // поэтому идёт последним.
-        if let action = assistant.pending, pendingAnswer != nil {
+        deferredWaitingActivities.removeAll { $0.until <= Date() }
+        if let action = assistant.pending, pendingAnswer != nil, !isWaitingDeferred(.agentConfirm(action)) {
             activities.present(.agentConfirm(action))
-        } else if let notice = waitingNotice {
+        } else if let notice = waitingNotice, !isWaitingDeferred(.external(notice)) {
             activities.present(.external(notice))
         } else if let kind = breaks.awaiting {
             activities.present(.breakReminder(kind))
@@ -4780,14 +4957,39 @@ final class NotchController {
     /// кто следит за тем, свободен ли вырез.
     private var waitingNotice: ExternalNotice?
 
-    /// Крестик на плашке: у полки он прячет напоминание до следующего файла,
-    /// у остальных просто убирает плашку.
-    private func dismissActivity() {
-        if case .shelf? = activities.current?.kind {
+    /// Смахнутый вопрос ещё ждёт ответа. Откладываем повторный показ на
+    /// обычный срок плашки, чтобы она не возвращалась сразу под курсор.
+    private var deferredWaitingActivities: [(kind: Activity.Kind, until: Date)] = []
+
+    private func isWaitingDeferred(_ kind: Activity.Kind) -> Bool {
+        deferredWaitingActivities.contains { $0.kind == kind && $0.until > Date() }
+    }
+
+    private func dismissActivity(_ activity: Activity) {
+        guard activities.current?.id == activity.id else { return }
+        switch activity.kind {
+        case .shelf:
             dismissShelfChip()
-        } else {
+        case let .breakReminder(kind):
+            // Закрытый перерыв пропущен, следующий начнётся по расписанию.
+            breaks.answer(kind, done: false)
+            activities.dismiss()
+        case .agentConfirm, .external:
+            if activity.kind.waitsForDecision {
+                deferredWaitingActivities.removeAll { $0.kind == activity.kind || $0.until <= Date() }
+                deferredWaitingActivities.append((activity.kind, Date().addingTimeInterval(activity.duration)))
+            }
+            activities.dismiss()
+        default:
             activities.dismiss()
         }
+        Haptics.tap(.levelChange)
+        host.updateInteractiveRect()
+        updateWindowInteractivity()
+    }
+
+    func debugDismissActivity() {
+        if let activity = activities.current { input.debugActivitySwipeUp(id: activity.id) }
     }
 
     // MARK: - Событие обратного отсчёта
@@ -5027,6 +5229,9 @@ final class NotchController {
             // человек видел, куда роняет и что с файлами станет.
             self.shelf.pruneMissing()
             self.state.shelfDropUnpacks = ShelfFileActions.unpacks(urls)
+            ConvertTools.refresh()
+            self.state.shelfDropCanConvert = self.shelfConversionTask == nil
+                && !Converters.options(for: urls, available: ConvertTools.available).isEmpty
             self.state.shelfDropZone = .shelf
             self.state.isShelfDropTarget = true
             self.router.set(.shelf)
@@ -5051,6 +5256,7 @@ final class NotchController {
                 self.perform(zone, on: urls)
                 return true
             }
+            if self.shelfConversionTask == nil { self.state.shelfConversion = nil }
             let added = self.shelf.add(urls)
             if added > 0 {
                 Haptics.tap()
@@ -5083,9 +5289,15 @@ final class NotchController {
     /// Полка закрывается сразу: итог сообщает плашка, а плашку накладка
     /// закрывает собой.
     private func perform(_ zone: ShelfDropZone, on urls: [URL]) {
+        if zone == .convert {
+            // Отмена выбора оставляет файлы доступными на полке.
+            if shelf.add(urls) > 0 { shelfChipDismissed = false }
+            chooseShelfConversion(urls)
+            return
+        }
         router.close()
         switch zone {
-        case .shelf:
+        case .shelf, .convert:
             break
         case .archive:
             let unpacks = ShelfFileActions.unpacks(urls)
@@ -5206,6 +5418,7 @@ final class NotchController {
     func debugStepShelfZones() {
         guard state.isShelfDropTarget else {
             state.shelfDropUnpacks = false
+            state.shelfDropCanConvert = true
             state.shelfDropZone = .shelf
             state.isShelfDropTarget = true
             router.set(.shelf)
@@ -5241,6 +5454,18 @@ final class NotchController {
             return
         }
         let stamp = Int(Date().timeIntervalSince1970)
+        if zone == .convert {
+            if case .choosing(let request) = state.shelfConversion,
+               request.urls.allSatisfy({ $0.deletingLastPathComponent().path == folder.path }),
+               let pdf = request.options.first(where: { $0.job == .format("pdf") }) {
+                convertShelf(pdf)
+                return
+            }
+            let url = folder.appendingPathComponent("конвертация-\(stamp).md")
+            try? "# Проверка полки\n\n- Конвертация файлов".write(to: url, atomically: true, encoding: .utf8)
+            perform(zone, on: [url])
+            return
+        }
         let files = ["заметка", "список"].map { name -> URL in
             let url = folder.appendingPathComponent("\(name)-\(stamp).txt")
             try? "проба полки \(stamp)\n".write(to: url, atomically: true, encoding: .utf8)
@@ -5428,6 +5653,92 @@ final class NotchController {
         state.isShelfOpen ? router.close() : openShelf()
     }
 
+    private func chooseShelfConversion(_ urls: [URL]) {
+        guard shelfConversionTask == nil else {
+            router.set(.shelf)
+            return
+        }
+        var seen = Set<URL>()
+        let unique = urls.map { $0.resolvingSymlinksInPath().standardizedFileURL }
+            .filter { seen.insert($0).inserted }
+        let existing = unique.filter { FileManager.default.fileExists(atPath: $0.path) }
+        ConvertTools.refresh()
+        let options = Converters.options(for: existing, available: ConvertTools.available)
+        if existing.count != unique.count || existing.isEmpty {
+            state.shelfConversion = .failed(t("Файлы или конвертер недоступны"))
+        } else if options.isEmpty {
+            let category = existing.first.flatMap(Converters.category)
+            let message: String
+            if existing.count > 1, !existing.allSatisfy({ Converters.category($0) == category }) {
+                message = t("Для выбранных файлов нет общего формата. Выберите файлы одного типа.")
+            } else {
+                switch category {
+                case .video, .audio: message = t("Для этого формата нужен ffmpeg.")
+                case .presentation: message = t("Для этого формата нужен Keynote или LibreOffice.")
+                case .spreadsheet: message = t("Для этого формата нужен Numbers или LibreOffice.")
+                case .document, .markdown: message = t("Для этого формата нужен LibreOffice, Pages или pandoc.")
+                default: message = t("Конвертация этого формата недоступна.")
+                }
+            }
+            state.shelfConversion = .failed(message)
+        } else {
+            state.shelfConversion = .choosing(ShelfConversionRequest(urls: existing, options: options))
+        }
+        router.set(.shelf)
+    }
+
+    private func convertShelf(_ option: ConvertOption) {
+        guard shelfConversionTask == nil,
+              case .choosing(let request) = state.shelfConversion,
+              request.options.contains(option) else { return }
+        let reportsProgress = option.engine == .builtIn
+            && [.videoHEVC, .videoH264, .audioM4A].contains(option.job)
+        state.shelfConversion = .running(title: option.title, progress: reportsProgress ? 0 : nil, cancelling: false)
+        shelfConversionTask = Converters.run(option, on: request.urls, progress: { [weak self] value in
+            guard let self, case .running(let title, _, false) = self.state.shelfConversion else { return }
+            self.state.shelfConversion = .running(title: title, progress: value, cancelling: false)
+        }, done: { [weak self] result in
+            guard let self else { return }
+            let cancelled = self.shelfConversionTask?.isCancelled == true
+            self.shelfConversionTask = nil
+            if !result.urls.isEmpty {
+                self.shelf.add(result.urls)
+                self.shelfChipDismissed = false
+            }
+            if let error = result.error {
+                DebugLog.write("полка: ошибка конвертации — \(error.localizedDescription)")
+                if cancelled {
+                    self.state.shelfConversion = nil
+                    self.announce(t("Остановлено"))
+                } else if self.state.isShelfOpen {
+                    self.state.shelfConversion = .failed(error.localizedDescription)
+                } else {
+                    self.state.shelfConversion = nil
+                    self.activities.present(.command(text: t("Не удалось конвертировать"), state: .failed))
+                }
+            } else {
+                self.state.shelfConversion = nil
+                Haptics.tap()
+                DebugLog.write("полка: конвертация готова — \(result.urls.map(\.lastPathComponent))")
+                let text = result.urls.count == 1
+                    ? result.urls[0].lastPathComponent
+                    : tf("Конвертировано файлов: %d", result.urls.count)
+                self.announce(text)
+            }
+        })
+    }
+
+    private func dismissShelfConversion() {
+        if let task = shelfConversionTask {
+            if case .running(let title, let progress, _) = state.shelfConversion {
+                state.shelfConversion = .running(title: title, progress: progress, cancelling: true)
+            }
+            task.cancel()
+        } else {
+            state.shelfConversion = nil
+        }
+    }
+
     func removeFromShelf(_ item: ShelfItem) {
         shelf.remove(item)
         // Опустевшая полка закрывается сама: пустая панель поверх чужого окна
@@ -5464,7 +5775,7 @@ final class NotchController {
         activities.present(.shelf(count: shelf.items.count))
     }
 
-    /// Крестик на плашке. Убирает её до следующего файла: человек уже знает,
+    /// Смахивание плашки убирает её до следующего файла: человек уже знает,
     /// что на полке лежит, и напоминать ему больше не о чем.
     private func dismissShelfChip() {
         shelfChipDismissed = true
@@ -5812,7 +6123,7 @@ final class NotchController {
             planner: planner,
             ring: ring,
             things: things,
-            meeting: meeting,
+            privacy: privacy,
             clipboard: clipboard,
             assistant: assistant,
             dictation: dictation,
@@ -5854,6 +6165,19 @@ final class NotchController {
                 guard self?.ring.swallowsTap() != true else { return }
                 self?.expandPanel()
             },
+            onOpenPrivacy: { [weak self] in self?.router.set(.privacy) },
+            onOpenPrivacyOwner: { [weak self] owner in
+                self?.router.close()
+                if !PrivacyMonitor.openOwner(owner) { PrivacyMonitor.openSettings(for: .microphone) }
+            },
+            onOpenPrivacySettings: { [weak self] kind in
+                self?.router.close()
+                PrivacyMonitor.openSettings(for: kind)
+            },
+            onShowSystemPrivacy: { [weak self] in
+                self?.router.close()
+                self?.privacy.showSystemDetails()
+            },
             onOpenSettings: { [weak self] in self?.onOpenSettings?() },
             onJoin: { [weak self] url in self?.join(url) },
             onInstallUpdate: { [weak self] in self?.updates.install() },
@@ -5881,7 +6205,6 @@ final class NotchController {
             onDictateQuestion: { [weak self] in self?.toggleQuestionDictation() },
             onStopRecording: { [weak self] in self?.recorder.stop() },
             onToggleRecording: { [weak self] in self?.recorder.toggleNote() },
-            onToggleMeetingRecording: { [weak self] in self?.recorder.toggleMeeting() },
             onPlayRecording: { [weak self] note in self?.playRecording(note) },
             onDeleteClipboard: { [weak self] entry in self?.clipboard.delete(entry) },
             onClearClipboard: { [weak self] in self?.clipboard.clear() },
@@ -5929,13 +6252,16 @@ final class NotchController {
             onOpenShelfItem: { [weak self] item in self?.openShelfItem(item) },
             onRevealShelfItem: { [weak self] item in self?.revealShelfItem(item) },
             onClearShelf: { [weak self] in self?.clearShelf() },
+            onChooseShelfConversion: { [weak self] urls in self?.chooseShelfConversion(urls) },
+            onConvertShelf: { [weak self] option in self?.convertShelf(option) },
+            onDismissShelfConversion: { [weak self] in self?.dismissShelfConversion() },
             onBeginShelfDragOut: { [weak self] in self?.beginShelfDragOut() },
             onEndShelfDragOut: { [weak self] in self?.endShelfDragOut() },
             onOpenShelf: { [weak self] in self?.openShelf() },
             onOpenTimer: { [weak self] in self?.openTimer() },
             onOpenMonitor: { [weak self] in self?.openMonitor() },
             onOpenActivityMonitor: { [weak self] in self?.openActivityMonitor() },
-            onDismissActivity: { [weak self] in self?.dismissActivity() },
+            onDismissActivity: { [weak self] activity in self?.dismissActivity(activity) },
             onAnswer: { [weak self] kind, yes in self?.answerActivity(kind, yes: yes) },
             onOpenHub: { [weak self] in self?.openRingMenu() },
             onOpenTeleprompter: { [weak self] in self?.openTeleprompter() },
@@ -5952,6 +6278,8 @@ final class NotchController {
             },
             onOpenExpanded: { [weak self] in self?.openExpanded() },
             onAskAssistant: { [weak self] in self?.askAssistant() },
+            onAskQuestion: { [weak self] question in self?.askAssistant(question: question) },
+            onTakeKeyboard: { [weak self] in self?.takeKeyboardForHome() },
             onOpenAwake: { [weak self] in self?.openAwake() },
             onChooseAwakeLimit: { [weak self] minutes in self?.chooseAwakeLimit(minutes: minutes) },
             onDisableAwake: { [weak self] in self?.disableAwake() },

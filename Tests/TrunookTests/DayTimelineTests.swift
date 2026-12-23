@@ -272,6 +272,57 @@ struct DayTimelineTests {
         #expect(full.limited(to: 12).hidden(from: full) == 0)
     }
 
+    // MARK: - Лента с «сейчас» посередине
+
+    @Test("Лента ставит «сейчас» в середину окна, а не на целый час")
+    func лентаВокругСейчас() {
+        let items = [
+            event("утро", from: at(9), to: at(10)),
+            event("после обеда", from: at(14, 45), to: at(15, 15)),
+            event("вечер", from: at(19), to: at(20)),
+        ]
+        let full = DayTimeline.make(items: items, day: day, now: at(14, 32), calendar: calendar)
+        let ribbon = full.centered(span: 5 * 60)
+        #expect(ribbon.startMinute == 12 * 60 + 2)
+        #expect(ribbon.endMinute == 17 * 60 + 2)
+        #expect(ribbon.currentMinute == 14 * 60 + 32)
+        #expect(ribbon.fraction(of: 14 * 60 + 32) == 0.5)
+        // Дела за окном из раскладки уходят, как и у короткого окна.
+        #expect(ribbon.blocks.map(\.index) == [1])
+    }
+
+    @Test("У полуночи лента упирается в край суток, «сейчас» уходит от середины")
+    func лентаУКраяСуток() {
+        let early = DayTimeline.make(items: [], day: day, now: at(0, 40), calendar: calendar)
+            .centered(span: 4 * 60)
+        #expect(early.startMinute == 0)
+        #expect(early.endMinute == 4 * 60)
+        #expect(early.currentMinute == 40)
+
+        let late = DayTimeline.make(items: [], day: day, now: at(23, 10), calendar: calendar)
+            .centered(span: 4 * 60)
+        #expect(late.endMinute == 24 * 60)
+        #expect(late.startMinute == 20 * 60)
+    }
+
+    @Test("Не сегодняшний день на ленте встаёт от первого дела")
+    func лентаЧужогоДня() {
+        let items = [
+            event("первое", from: at(11), to: at(12)),
+            event("последнее", from: at(19), to: at(20)),
+        ]
+        let full = DayTimeline.make(items: items, day: day, now: otherDay, calendar: calendar)
+        #expect(full.centered(span: 4 * 60) == full.limited(to: 4))
+    }
+
+    @Test("Название в подписи плитки укорачивается, время остаётся")
+    func короткоеНазвание() {
+        #expect(TimelineWidget.shortTitle("Планёрка") == "Планёрка")
+        let long = TimelineWidget.shortTitle("Еженедельная встреча отдела продаж")
+        #expect(long.count == 16)
+        #expect(long.hasSuffix("…"))
+    }
+
     // MARK: - Подписи
 
     @Test("Шаг подписей растёт, пока они не перестанут тесниться")
@@ -312,8 +363,8 @@ struct DayTimelineTests {
     @Test("У плитки шкалы есть вёрстка под каждый свой размер")
     func размерыПлитки() {
         // Набор закрытый: размер, под который вёрстки нет, показал бы
-        // то же содержимое растянутым. В один ряд идёт лента, в два —
-        // шкала с часами, и оба ряда в наборе есть.
+        // то же содержимое растянутым. Лента — в оба ряда, во втором
+        // под ней строка ближайшего дела, и оба ряда в наборе есть.
         let sizes = HomeWidgetKind.timeline.allowedSizes
         #expect(!sizes.isEmpty)
         #expect(sizes.contains { $0.rows == 1 })

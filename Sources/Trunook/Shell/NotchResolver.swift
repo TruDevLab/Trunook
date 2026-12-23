@@ -61,7 +61,7 @@ struct NotchInputs: Equatable {
     var caffeineEndsAt: Date?
     var events: [CalendarItem] = []
     var taskCount = 0
-    var meetingActions = 0
+    var privacy: [PrivacyUsage] = []
     var clipboardRows = 0
     var assistantTranscript: [AssistantSession.Reply] = []
     var assistantIsStreaming = false
@@ -119,6 +119,7 @@ struct NotchInputs: Equatable {
         copy.isPinnedOpen = false
         copy.voicePhase = nil
         copy.isQuickRingOpen = false
+        copy.privacy = []
         return copy
     }
 
@@ -145,7 +146,6 @@ struct NotchInputs: Equatable {
         copy.activity = activity.flatMap { Self.showsOnLockScreen($0.kind) ? $0 : nil }
         copy.events = []
         copy.taskCount = 0
-        copy.meetingActions = 0
         return copy
     }
 
@@ -170,6 +170,7 @@ struct NotchInputs: Equatable {
         case .shelf: return .shelf
         case .timer: return .timer
         case .monitor: return .monitor
+        case .privacy: return .privacy
         case .teleprompter: return .teleprompter
         case .caffeine: return .caffeine
         case .keyboardLock: return .keyboardLock
@@ -205,7 +206,7 @@ struct NotchInputs: Equatable {
         if isHovered { return .preview }
         if activity != nil { return .activity }
         let hasChip = chip != nil || timerChip != nil || caffeineChip != nil
-            || recordingChip != nil || feedChip != nil
+            || recordingChip != nil || feedChip != nil || !privacy.isEmpty
         return hasChip ? .chip : .collapsed
     }
 
@@ -222,7 +223,7 @@ struct NotchInputs: Equatable {
             feedChip: feedChip,
             events: events,
             taskCount: taskCount,
-            meetingActions: meetingActions,
+            privacy: privacy,
             clipboardRows: clipboardRows,
             assistantTranscript: assistantTranscript,
             assistantIsStreaming: assistantIsStreaming,

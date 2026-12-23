@@ -206,7 +206,7 @@ struct PreviewJoinTests {
         #expect(with.textWidth < without.textWidth || with.panelWidth > without.panelWidth)
     }
 
-    @Test("Активные события разом: одно на виду, остальные в крыльях, ширина одна")
+    @Test("Активные события на подписанных вкладках, размер и порядок стабильны")
     func несколькоСобытий() {
         let url = URL(string: "https://telemost.yandex.ru/j/123")!
         let track = NowPlaying(title: "Песня", artist: "Группа", isPlaying: true)
@@ -219,20 +219,28 @@ struct PreviewJoinTests {
         #expect(PreviewItem.shown(in: items, selection: .meeting) == .meeting)
         // Выбранного больше нет — снова первое.
         #expect(PreviewItem.shown(in: [.music], selection: .caffeine) == .music)
-        #expect(PreviewItem.alternates(in: items, shown: .caffeine) == [.music, .meeting])
+        #expect(PreviewItem.tabs(in: items) == [.music, .meeting, .caffeine])
+        #expect(PreviewItem.tabs(in: [.meeting, .caffeine, .music]) == [.music, .meeting, .caffeine])
         #expect(PreviewItem.items(track: nil, event: nil, caffeine: cup) == [.caffeine])
-        // Переключение не меняет ширину: миниатюра не уезжает из-под курсора.
-        let widths = [PreviewItem.music, .caffeine, .meeting].map {
-            PreviewPanel.layout(track: track, event: event, caffeine: cup, selection: $0, metrics: metrics).panelWidth
+        // Переключение не меняет размеры: вкладки остаются под курсором.
+        let sizes = [PreviewItem.music, .caffeine, .meeting].map {
+            PreviewPanel.size(track: track, event: event, caffeine: cup, selection: $0, metrics: metrics)
         }
-        #expect(Set(widths).count == 1)
-        // Крыльям хватает места под миниатюры по обе стороны чёлки.
-        #expect(widths[0] >= metrics.notchWidth + 2 * PreviewPanel.alternateSize)
+        #expect(sizes.allSatisfy { $0 == sizes[0] })
+        let tabWidth = PreviewPanel.selectorWidth(items: items, event: event)
+        #expect(sizes[0].width >= tabWidth + ActivityLayout.leadingPadding + ActivityLayout.trailingPadding)
+        #expect(sizes[0].height == metrics.activity(width: sizes[0].width).height + PreviewPanel.selectorExtraHeight)
+        #expect(sizes[0].width <= metrics.windowSize.width)
+        let onlyMusic = PreviewPanel.size(track: track, event: nil, metrics: metrics)
+        #expect(PreviewPanel.selectorWidth(items: [.music], event: nil) == 0)
+        #expect(onlyMusic == metrics.activity(width: onlyMusic.width))
+        let resolved = NotchInputs(isHovered: true, caffeineChip: cup, track: track, events: [event]).resolve()
+        #expect(resolved.size(metrics: metrics) == sizes[0])
         #expect(PreviewPanel.caffeineText(endsAt: nil) == t("Экран не гаснет · без срока"))
         #expect(Activity(kind: .caffeine(change: .on(minutes: 30))).isInteractive)
     }
 
-    @Test("Ничего не играет и в ближайший час пусто — первой музыка, встреча в крыле")
+    @Test("Ничего не играет и в ближайший час пусто — первой музыка, встреча на своей вкладке")
     func музыкаПоУмолчанию() {
         let now = Date()
         func item(_ minutes: Double, allDay: Bool = false, end: Double? = nil, source: CalendarItem.Source = .event) -> CalendarItem {

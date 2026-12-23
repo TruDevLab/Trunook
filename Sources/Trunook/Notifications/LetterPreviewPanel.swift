@@ -60,7 +60,7 @@ struct LetterPreviewPanel: View {
         ) {
             NotchPanelTitle(symbol: "envelope", title: notice?.source ?? t("Письмо"), tint: Palette.blue)
         } trailing: {
-            NotchPanelButton(symbol: "xmark", hint: t("Закрыть"), action: onClose)
+            EmptyView()
         } content: {
             VStack(alignment: .leading, spacing: NotchStyle.gridSpacing) {
                 header
@@ -217,27 +217,30 @@ struct LetterPreviewPanel: View {
         .frame(height: Self.quickHeight)
     }
 
-    /// Кнопки плашки, кроме самого превью. Нет их (чужая плашка без
-    /// второй кнопки) — остаётся «Закрыть» в крыле.
+    /// Действия плашки и локальное закрытие в одном ряду под превью.
     private var buttons: some View {
         HStack(spacing: NotchStyle.gridSpacing) {
             if let notice {
                 ForEach(notice.actions.filter { !notice.isLocal($0) }, id: \.id) { action in
-                    button(notice, action)
+                    footerButton(action.title, symbol: action.symbol,
+                                 tint: action.isPositive ? Palette.blue : .white) {
+                        onAction(notice, action)
+                    }
                 }
             }
+            footerButton(t("Закрыть"), symbol: "xmark", tint: .white, action: onClose)
         }
         .frame(height: Self.buttonHeight)
     }
 
-    private func button(_ notice: ExternalNotice, _ action: ExternalNotice.Action) -> some View {
+    private func footerButton(_ title: String, symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
         let shape = RoundedRectangle(cornerRadius: NotchStyle.rowRadius, style: .continuous)
-        let tint = action.isPositive ? Palette.blue : Color.white
-        return Button(action: { onAction(notice, action) }) {
-            Label(action.title, systemImage: action.symbol)
+        return Button(action: action) {
+            Label(title, systemImage: symbol)
                 .font(.system(size: NotchStyle.rowFontSize, weight: .semibold))
                 .foregroundStyle(tint)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.buttonHeight)
                 .background(shape.fill(tint.opacity(0.16)))

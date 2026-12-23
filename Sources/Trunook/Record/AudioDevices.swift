@@ -16,29 +16,12 @@ struct AudioDevice: Equatable, Identifiable {
     let name: String
 }
 
-/// Список звуковых устройств и смена нынешнего.
+/// Чтение списка звуковых устройств и текущих маршрутов.
 ///
 /// Тонкая обёртка над CoreAudio: в проекте до этого не было ни одного
 /// обращения к нему. Всё, что можно вынести в чистую функцию, вынесено —
 /// живой звуковой подсистемы в тестах нет.
 enum AudioDevices {
-    // MARK: - Перебор по кругу
-
-    /// Следующее устройство за нынешним.
-    ///
-    /// Чистая функция под тестом: это вся логика кнопки в панели встречи,
-    /// и ошибиться в ней легко на двух случаях — когда устройство одно
-    /// и когда нынешнего в списке уже нет (наушники выдернули).
-    ///
-    /// Нынешнее пропало — берём первое, а не молчим: кнопку нажали, значит
-    /// хотят сменить, и остаться ни с чем хуже всего.
-    static func next(after current: AudioDevice?, in devices: [AudioDevice]) -> AudioDevice? {
-        guard !devices.isEmpty else { return nil }
-        guard let current, let index = devices.firstIndex(where: { $0.uid == current.uid })
-        else { return devices[0] }
-        return devices[(index + 1) % devices.count]
-    }
-
     // MARK: - Списки
 
     /// Устройства, куда звук идёт.
@@ -89,27 +72,6 @@ enum AudioDevices {
         current(kAudioHardwarePropertyDefaultInputDevice)
     }
 
-    /// Ставит устройство вывода.
-    ///
-    /// Два свойства, а не одно: `DefaultOutputDevice` отвечает за музыку
-    /// и голоса, `DefaultSystemOutputDevice` — за системные звуки. Меняют
-    /// их в панели звука вместе, и разошедшаяся пара выглядит поломкой:
-    /// разговор в наушниках, а щелчки из динамиков.
-    @discardableResult
-    static func setDefaultOutput(_ device: AudioDevice) -> Bool {
-        let main = set(kAudioHardwarePropertyDefaultOutputDevice, to: device.id)
-        set(kAudioHardwarePropertyDefaultSystemOutputDevice, to: device.id)
-        if main { DebugLog.write("звук: вывод — \(device.name)") }
-        return main
-    }
-
-    @discardableResult
-    static func setDefaultInput(_ device: AudioDevice) -> Bool {
-        let done = set(kAudioHardwarePropertyDefaultInputDevice, to: device.id)
-        if done { DebugLog.write("звук: ввод — \(device.name)") }
-        return done
-    }
-
     private static func current(_ selector: AudioObjectPropertySelector) -> AudioDevice? {
         var address = address(selector)
         var id = AudioDeviceID(kAudioObjectUnknown)
@@ -118,16 +80,6 @@ enum AudioDevices {
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id
         ) == noErr else { return nil }
         return device(id: id)
-    }
-
-    @discardableResult
-    private static func set(_ selector: AudioObjectPropertySelector, to id: AudioDeviceID) -> Bool {
-        var address = address(selector)
-        var value = id
-        return AudioObjectSetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
-            UInt32(MemoryLayout<AudioDeviceID>.size), &value
-        ) == noErr
     }
 
     // MARK: - Мелочи CoreAudio

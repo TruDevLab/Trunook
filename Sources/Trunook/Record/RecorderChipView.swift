@@ -35,6 +35,7 @@ struct RecorderChipView: View {
     /// обработка, нажатие не делает ничего: бросать на середине уже
     /// записанное нельзя.
     let onStop: () -> Void
+    var onOpenPrivacy: (() -> Void)?
 
     static let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
     private static let symbolSize: CGFloat = 11
@@ -59,38 +60,23 @@ struct RecorderChipView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-            HStack(spacing: 0) {
-                side {
-                    Image(systemName: recorder.phase.isRecording ? "record.circle" : "waveform")
-                        .font(.system(size: Self.symbolSize, weight: .semibold))
-                        .foregroundStyle(
-                            recorder.phase.isRecording ? Palette.negative : Palette.positive
-                        )
-                        .symbolSwap(recorder.phase.isRecording)
-                }
-
-                Spacer(minLength: 0)
-                    .frame(width: metrics.notchWidth)
-
-                side {
-                    Text(TimerService.clock(seconds))
-                        .font(Font(Self.font))
-                        // Моноширинные цифры: пропорциональные дёргали бы
-                        // строку на каждой смене секунды.
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
+            CompactChip(metrics: metrics, sideWidth: Self.sideWidth(showsHours: seconds >= 3600), onOpen: onStop, onOpenPrivacy: onOpenPrivacy) {
+                Image(systemName: recorder.phase.isRecording ? "record.circle" : "waveform")
+                    .font(.system(size: Self.symbolSize, weight: .semibold))
+                    .foregroundStyle(
+                        recorder.phase.isRecording ? Palette.negative : Palette.positive
+                    )
+                    .symbolSwap(recorder.phase.isRecording)
+            } trailing: {
+                Text(TimerService.clock(seconds))
+                    .font(Font(Self.font))
+                    // Моноширинные цифры: пропорциональные дёргали бы
+                    // строку на каждой смене секунды.
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .frame(
-                width: Self.width(metrics: metrics, showsHours: seconds >= 3600),
-                height: metrics.notchHeight
-            )
-            // Нажимается вся полоса, а не только значок: в середине её
-            // закрывает сама чёлка, и мимо попасть некуда.
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onStop)
         }
     }
 
@@ -98,11 +84,6 @@ struct RecorderChipView: View {
     /// Замершее время объясняет, что запись кончилась, а работа нет.
     private var seconds: TimeInterval {
         recorder.phase.isRecording ? recorder.elapsed : recorder.lastDuration
-    }
-
-    private func side<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .frame(width: Self.sideWidth(showsHours: seconds >= 3600))
     }
 }
 

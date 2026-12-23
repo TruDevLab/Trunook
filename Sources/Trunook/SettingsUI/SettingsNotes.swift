@@ -62,8 +62,6 @@ extension SettingsView {
                 }
                 .accessibilityElement(children: .combine)
 
-                recordCard
-
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle(t("Искать по смыслу"), isOn: Binding(
                         get: { settings.notesVectorSearch },
@@ -213,14 +211,21 @@ extension SettingsView {
     /// обычная заметка, и человек ищет её там же, где остальное про заметки.
     @ViewBuilder
     var recordCard: some View {
-        section(t("Запись разговора"), icon: "waveform") {
+        section(t("Аудиозаметка"), icon: "waveform") {
             if !RecorderService.isSupported {
                 hint(t("Расшифровка на устройстве появилась в macOS 26."))
             } else {
+                if !settings.notesEnabled {
+                    HStack {
+                        Text(t("Включите заметки для записи звука."))
+                        Spacer()
+                        Button(tf("Открыть «%@»", SettingsSelection.Tab.notes.title)) { selection.select(.notes) }
+                    }
+                }
                 VStack(alignment: .leading, spacing: 4) {
-                    Toggle(t("Запись разговора"), isOn: settings.binding(\.recordEnabled))
+                    Toggle(t("Аудиозаметка"), isOn: settings.binding(\.recordEnabled))
                         .disabled(!settings.notesEnabled)
-                    hint(t("Кнопка записи появится в панели встречи и в заметке."))
+                    hint(t("Кнопка записи с микрофона появится в панели заметки."))
                 }
                 .accessibilityElement(children: .combine)
 

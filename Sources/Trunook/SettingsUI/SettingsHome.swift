@@ -35,7 +35,9 @@ extension SettingsView {
                 commandsCard(widget)
             }
             if settings.homeWidgets.contains(where: { $0.kind == .countdown }) {
-                countdownCard
+                section(t("Обратный отсчёт"), icon: "hourglass") {
+                    Button(t("Настроить")) { selection.select(.timer) }
+                }
             }
             section(t("Добавить виджет"), icon: "plus.square.on.square") {
                 HomeWidgetPalette(settings: settings, selection: selection)
@@ -99,6 +101,21 @@ extension SettingsView {
 
     /// Событие плитки обратного отсчёта. Карточка видна, пока плитка
     /// стоит на экране: нажатие по плитке ведёт сюда.
+    @ViewBuilder
+    var countdownSettingsCard: some View {
+        if settings.homeWidgets.contains(where: { $0.kind == .countdown }) {
+            countdownCard
+        } else {
+            section(t("Обратный отсчёт"), icon: "hourglass") {
+                HStack {
+                    Text(t("Добавьте плитку обратного отсчёта на главный экран."))
+                    Spacer()
+                    Button(tf("Открыть «%@»", SettingsSelection.Tab.home.title)) { selection.select(.home) }
+                }
+            }
+        }
+    }
+
     var countdownCard: some View {
         section(t("Обратный отсчёт"), icon: "hourglass") {
             TextField(t("Название"), text: settings.binding(\.countdownEventTitle),

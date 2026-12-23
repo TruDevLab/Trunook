@@ -16,6 +16,7 @@ struct ChipView: View {
     /// «сколько осталось», а следом сразу хочется знать «что за встреча» —
     /// и до сих пор нажатие по нему не делало ничего.
     let onOpen: () -> Void
+    var onOpenPrivacy: (() -> Void)?
 
     static let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
     private static let dotSize: CGFloat = 7
@@ -46,37 +47,51 @@ struct ChipView: View {
     var body: some View {
         // Обновляется дважды в минуту: чаще незачем, отсчёт идёт в минутах.
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            HStack(spacing: 0) {
-                side {
-                    Circle()
-                        .fill(item.color)
-                        .frame(width: Self.dotSize, height: Self.dotSize)
-                }
-
-                // Зазор ровно по ширине аппаратного выреза.
-                Spacer(minLength: 0)
-                    .frame(width: metrics.notchWidth)
-
-                side {
-                    Text(item.countdown(from: context.date))
-                        .font(Font(Self.font))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
+            CompactChip(metrics: metrics, sideWidth: Self.sideWidth, onOpen: onOpen, onOpenPrivacy: onOpenPrivacy) {
+                Circle()
+                    .fill(item.color)
+                    .frame(width: Self.dotSize, height: Self.dotSize)
+            } trailing: {
+                Text(item.countdown(from: context.date))
+                    .font(Font(Self.font))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .frame(width: Self.width(metrics: metrics), height: metrics.notchHeight)
-            // Нажимается вся полоса, а не только текст: в середине её
-            // закрывает сама чёлка, и мимо точки с цифрами попасть некуда.
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
         }
     }
+}
 
-    /// Содержимое центрируется в своей полосе — так запас распределяется
-    /// поровну между кромкой острова и краем выреза.
-    private func side<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .frame(width: Self.sideWidth)
+/// Боковые полоски используют одинаковую раскладку и сохраняют обычное
+/// действие справа, когда левая точка открывает сведения об устройствах.
+struct CompactChip<Leading: View, Trailing: View>: View {
+    let metrics: NotchMetrics
+    let sideWidth: CGFloat
+    let onOpen: () -> Void
+    let onOpenPrivacy: (() -> Void)?
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let onOpenPrivacy {
+                PrivacyDotButton(width: sideWidth, height: metrics.notchHeight, onOpen: onOpenPrivacy)
+            } else {
+                wing(leading())
+            }
+            Color.clear
+                .frame(width: metrics.notchWidth, height: metrics.notchHeight)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onOpen)
+            wing(trailing())
+        }
+        .frame(width: metrics.notchWidth + 2 * sideWidth, height: metrics.notchHeight)
+    }
+
+    private func wing<Content: View>(_ content: Content) -> some View {
+        content
+            .frame(width: sideWidth, height: metrics.notchHeight)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpen)
     }
 }

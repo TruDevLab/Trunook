@@ -20,7 +20,7 @@ final class NotchState: ObservableObject {
     @Published var overPull: CGFloat = 0
     /// Момент наведения — точка отсчёта для бегущей строки в мини-виде.
     @Published var hoverStartedAt = Date()
-    /// Что выбрано в мини-виде миниатюрой в крыле. `nil` — первое по
+    /// Что выбрано вкладкой в мини-виде. `nil` — первое по
     /// важности; каждое новое наведение начинает с него.
     @Published var previewSelection: PreviewItem?
     /// Какая панель уже показана — ставится на кадр позже смены состояния.
@@ -44,6 +44,7 @@ final class NotchState: ObservableObject {
         case shelf
         case timer
         case monitor
+        case privacy
         case teleprompter
         case caffeine
         case keyboardLock
@@ -70,7 +71,7 @@ final class NotchState: ObservableObject {
         /// в тот момент, ради которого она открыта.
         var closesOnCursorExit: Bool {
             switch self {
-            case .clipboard, .timer, .monitor, .caffeine: return true
+            case .clipboard, .timer, .monitor, .caffeine, .privacy: return true
             // Календарь и правка события — руками: по месяцу водят, в поля
             // печатают, время щёлкают стрелками. Курсор при этом заведомо
             // уходит за края.
@@ -122,6 +123,8 @@ final class NotchState: ObservableObject {
     @Published var shelfDropZone: ShelfDropZone = .shelf
     /// Тащат одни архивы — раздел сжатия распаковывает.
     @Published var shelfDropUnpacks = false
+    @Published var shelfDropCanConvert = false
+    @Published var shelfConversion: ShelfConversionPanelState?
 
     /// С полки тащат файл наружу. Пока это так, накладку закрывать нельзя:
     /// вытащить файл — это и значит увести курсор за её границы.
@@ -152,7 +155,7 @@ struct NotchView: View {
     @ObservedObject var planner: CalendarPlanner
     @ObservedObject var ring: QuickRing
     @ObservedObject var things: ThingsService
-    @ObservedObject var meeting: MeetingService
+    @ObservedObject var privacy: PrivacyMonitor
     /// Подпись значка под курсором. Общий на всё приложение объект, как
     /// и `HoverTracker`: значок под курсором в вырезе всегда один.
     @ObservedObject private var hint = NotchHintTracker.shared
@@ -187,8 +190,7 @@ struct NotchView: View {
     @ObservedObject var draft: NoteDraft
     /// Голосовой заход: фаза, громкость и чем его оборвать.
     @ObservedObject var voice: VoiceSession
-    /// Запись разговора. Ею живёт полоска в свёрнутом вырезе и кнопки
-    /// записи в панели встречи и в панели заметки.
+    /// Аудиозаметка: полоска записи и кнопка в панели заметки.
     @ObservedObject var recorder: RecorderService
     /// Проигрыватель записей — им живёт кнопка в строке списка заметок.
     @ObservedObject var player: RecordingPlayer
@@ -235,6 +237,10 @@ struct NotchView: View {
     /// Сведено в одно **место вызова** — `NotchController.notchSnapshot`.
     let snapshot: () -> NotchSnapshot
     let onTap: () -> Void
+    let onOpenPrivacy: () -> Void
+    let onOpenPrivacyOwner: (PrivacyOwner) -> Void
+    let onOpenPrivacySettings: (PrivacyKind) -> Void
+    let onShowSystemPrivacy: () -> Void
     let onOpenSettings: () -> Void
     let onJoin: (URL) -> Void
     /// Поставить скачанное обновление. Приложение при этом выйдет: дальше
@@ -282,8 +288,6 @@ struct NotchView: View {
     let onStopRecording: () -> Void
     /// Начать или закончить аудиозаметку — кнопкой в панели заметки.
     let onToggleRecording: () -> Void
-    /// То же для встречи: пишется и микрофон, и звук системы.
-    let onToggleMeetingRecording: () -> Void
     /// Пустить или остановить запись заметки.
     let onPlayRecording: (Note) -> Void
     let onDeleteClipboard: (ClipboardEntry) -> Void
@@ -367,13 +371,16 @@ struct NotchView: View {
     let onOpenShelfItem: (ShelfItem) -> Void
     let onRevealShelfItem: (ShelfItem) -> Void
     let onClearShelf: () -> Void
+    let onChooseShelfConversion: ([URL]) -> Void
+    let onConvertShelf: (ConvertOption) -> Void
+    let onDismissShelfConversion: () -> Void
     let onBeginShelfDragOut: () -> Void
     let onEndShelfDragOut: () -> Void
     let onOpenShelf: () -> Void
     let onOpenTimer: () -> Void
     let onOpenMonitor: () -> Void
     let onOpenActivityMonitor: () -> Void
-    let onDismissActivity: () -> Void
+    let onDismissActivity: (Activity) -> Void
     /// Ответ на напоминание о перерыве: «готово» или «пропустить».
     /// Ответ на плашку, которая его ждёт: перерыв, предложение модели,
     /// напоминание, таймер, звонок, присланный вопрос.
@@ -395,6 +402,10 @@ struct NotchView: View {
     /// именно сюда.
     let onOpenExpanded: () -> Void
     let onAskAssistant: () -> Void
+    /// Вопрос из плитки «Вопрос к ИИ»: открыть команды и отправить.
+    let onAskQuestion: (String) -> Void
+    /// Щелчок в поле плитки: окну выреза — клавиатуру.
+    let onTakeKeyboard: () -> Void
     /// Чашка кофе в левом крыле открывает выбор срока.
     ///
     /// Раньше нажатие переключало удержание вслепую: включалось оно на срок
@@ -490,7 +501,7 @@ struct NotchView: View {
             bottomRadius: {
                 switch presentation {
                 case .expanded, .clipboard, .assistant, .shelf, .timer,
-                     .monitor, .teleprompter, .caffeine, .keyboardLock, .water, .notes,
+                     .monitor, .privacy, .teleprompter, .caffeine, .keyboardLock, .water, .notes,
                      .calendar, .eventEditor, .feeds, .letter, .windowSwitcher:
                     return NotchStyle.panelRadius
                 case .preview, .activity: return 20
@@ -1057,6 +1068,11 @@ struct NotchView: View {
         case let .siteChanged(_, _, url): onJoin(url)
         // Тело плашки ничего не открывает: ответ — кнопками рядом.
         case .breakReminder, .countdownReached: break
+        case let .external(notice):
+            if let index = notice.actions.firstIndex(where: notice.isLocal) {
+                onAnswer(activity.kind, index == 0)
+            }
+        case .systemNotice: onAnswer(activity.kind, true)
         case .caffeine: onOpenAwake()
         // Тело плашки — панель команд с выделенным, как по ⌃⌥C.
         case .writingHelp: WritingHelp.shared.open()
@@ -1244,6 +1260,14 @@ struct NotchView: View {
                 onOpenSettings: onOpenFeedsSettings,
                 onClose: onCloseOverlay
             )
+        case .privacy:
+            PrivacyPanel(
+                usages: content.privacy, metrics: metrics, systemApps: privacy.systemApps,
+                onOpenOwner: onOpenPrivacyOwner,
+                onOpenSettings: onOpenPrivacySettings,
+                onShowSystemDetails: onShowSystemPrivacy,
+                onClose: onCloseOverlay
+            )
         case .monitor:
             MonitorPanel(
                 monitor: monitor,
@@ -1259,6 +1283,11 @@ struct NotchView: View {
                 isDropTarget: state.isShelfDropTarget,
                 dropZone: state.shelfDropZone,
                 dropUnpacks: state.shelfDropUnpacks,
+                dropCanConvert: state.shelfDropCanConvert,
+                conversion: state.shelfConversion,
+                onChooseConversion: onChooseShelfConversion,
+                onConvert: onConvertShelf,
+                onDismissConversion: onDismissShelfConversion,
                 onRemove: onRemoveFromShelf,
                 onOpen: onOpenShelfItem,
                 onRevealInFinder: onRevealShelfItem,
@@ -1277,19 +1306,20 @@ struct NotchView: View {
                 )
             }
         case .chip:
-            // Порядок тот же, что в расчёте размера, и это не совпадение:
-            // разойдись они — вырез рисовал бы одно, а размер считал
-            // по другому.
+            // Точка занимает существующее левое крыло, сохраняя ширину полоски.
+            let openPrivacy = content.privacy.isEmpty ? nil : onOpenPrivacy
             if recorder.phase.isBusy {
-                RecorderChipView(recorder: recorder, metrics: metrics, onStop: onStopRecording)
+                RecorderChipView(recorder: recorder, metrics: metrics, onStop: onStopRecording, onOpenPrivacy: openPrivacy)
             } else if timer.isRunning {
-                TimerChipView(timer: timer, metrics: metrics, onOpen: onOpenTimer)
+                TimerChipView(timer: timer, metrics: metrics, onOpen: onOpenTimer, onOpenPrivacy: openPrivacy)
             } else if let chip = state.chipItem {
-                ChipView(item: chip, metrics: metrics, onOpen: onOpenExpanded)
+                ChipView(item: chip, metrics: metrics, onOpen: onOpenExpanded, onOpenPrivacy: openPrivacy)
             } else if wake.isOn {
-                CaffeineChipView(wake: wake, metrics: metrics, onOpen: onOpenAwake)
+                CaffeineChipView(wake: wake, metrics: metrics, onOpen: onOpenAwake, onOpenPrivacy: openPrivacy)
             } else if let feed = content.feedChip {
-                FeedChipView(chip: feed, metrics: metrics, onOpen: onOpenFeeds)
+                FeedChipView(chip: feed, metrics: metrics, onOpen: onOpenFeeds, onOpenPrivacy: openPrivacy)
+            } else if let openPrivacy {
+                PrivacyChipView(metrics: metrics, onOpen: openPrivacy)
             }
         case .activity:
             if let activity = activities.current {
@@ -1320,14 +1350,6 @@ struct NotchView: View {
                 // а кнопка, вложенная в кнопку, нажатий не получает.
                 view
             }
-        case .preview where !meeting.availableActions.isEmpty:
-            MeetingControlsView(
-                meeting: meeting,
-                recorder: recorder,
-                metrics: metrics,
-                onToggleRecording: onToggleMeetingRecording
-            )
-
         case .preview:
             PreviewPanel(
                 track: music.nowPlaying,
@@ -1346,7 +1368,7 @@ struct NotchView: View {
                 },
                 onOpenCaffeine: onOpenAwake,
                 musicIdle: settings.musicEnabled,
-                wingsShown: state.revealed == .preview,
+                tabsShown: state.revealed == .preview,
                 playerName: MusicPlayer.name(for: settings.musicPlayer),
                 onStartPlayer: { MusicPlayer.start(settings.musicPlayer) }
             )
@@ -1410,6 +1432,8 @@ struct NotchView: View {
             // работают сами по себе. Пропадает вход только если
             // выключено и то и другое.
             ask: (settings.ollamaEnabled || settings.notesEnabled) ? onAskAssistant : nil,
+            askQuestion: settings.ollamaEnabled ? onAskQuestion : nil,
+            takeKeyboard: onTakeKeyboard,
             runCommand: onRunCommandFromHome,
             chooseCommands: onChooseCommands,
             dictateQuestion: onDictateQuestion,

@@ -83,6 +83,28 @@ struct NotchScreensTests {
     @Test("Курсор у самой верхней кромки принадлежит экрану")
     func уКромки() {
         #expect(host(.cursor, cursor: CGPoint(x: 2792, y: 1440), current: 1) == 2)
+        #expect(host(.all, cursor: CGPoint(x: 2792, y: 1440), current: 1) == 2)
+    }
+
+    @Test("Раскладка открывается у чёлки внешнего экрана, включая верхнюю кромку")
+    func раскладкаУКромки() {
+        // Монитор над ноутбуком, со смещением влево: AppKit-координаты общие.
+        let frame = CGRect(x: -600, y: 982, width: 2560, height: 1440)
+        let notch = CGRect(x: 580, y: 2392, width: 200, height: 30)
+        #expect(WindowSnapTrigger.contains(CGPoint(x: 680, y: 2422), notch: notch, screen: frame))
+        #expect(WindowSnapTrigger.contains(CGPoint(x: 680, y: 2360), notch: notch, screen: frame))
+        #expect(!WindowSnapTrigger.contains(CGPoint(x: 680, y: 2423), notch: notch, screen: frame))
+        #expect(!WindowSnapTrigger.contains(CGPoint(x: 680, y: 982), notch: notch, screen: frame))
+        #expect(!WindowSnapTrigger.contains(CGPoint(x: 1000, y: 2422), notch: notch, screen: frame))
+        #expect(NotchScreenChoice.contains(frame, CGPoint(x: 680, y: 2422)))
+    }
+
+    @Test("Перенос окна через границу экрана отличается от выделения и изменения размера")
+    func переносОкна() {
+        let initial = CGRect(x: 30, y: 50, width: 800, height: 600)
+        #expect(DraggedWindow.isMove(from: initial, to: CGRect(x: -1000, y: -1200, width: 800, height: 600)))
+        #expect(!DraggedWindow.isMove(from: initial, to: initial))
+        #expect(!DraggedWindow.isMove(from: initial, to: CGRect(x: 20, y: 30, width: 810, height: 620)))
     }
 
     @Test("Пока с островом работают, он не уезжает")

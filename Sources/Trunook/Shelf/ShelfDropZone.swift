@@ -2,9 +2,9 @@ import SwiftUI
 
 /// Раздел полки, над которым держат файлы.
 ///
-/// Пока файлы ведут над чёлкой, полка показывает не сетку, а четыре раздела
+/// Пока файлы ведут над чёлкой, полка показывает не сетку, а пять разделов
 /// колонками: положить на полку, сжать или распаковать, поделиться ссылкой
-/// из iCloud, в Корзину. Что сделают с файлами, решает раздел, над которым
+/// из iCloud, конвертация, в Корзину. Что сделают с файлами, решает раздел, над которым
 /// их отпустили.
 ///
 /// Разделы — колонки во всю высоту панели, и раздел узнаётся **по одной
@@ -16,6 +16,7 @@ enum ShelfDropZone: Int, CaseIterable, Identifiable {
     case shelf
     case archive
     case share
+    case convert
     case trash
 
     var id: Int { rawValue }
@@ -27,6 +28,7 @@ enum ShelfDropZone: Int, CaseIterable, Identifiable {
         case .shelf: return t("На полку")
         case .archive: return unpacks ? t("Распаковать") : t("Сжать в ZIP")
         case .share: return t("Ссылка iCloud")
+        case .convert: return t("Конвертация")
         case .trash: return t("В Корзину")
         }
     }
@@ -36,6 +38,7 @@ enum ShelfDropZone: Int, CaseIterable, Identifiable {
         case .shelf: return "tray.and.arrow.down.fill"
         case .archive: return unpacks ? "shippingbox.and.arrow.backward.fill" : "archivebox.fill"
         case .share: return "link.icloud.fill"
+        case .convert: return "arrow.triangle.2.circlepath"
         case .trash: return "trash.fill"
         }
     }
@@ -45,6 +48,7 @@ enum ShelfDropZone: Int, CaseIterable, Identifiable {
         case .shelf: return Palette.shelf
         case .archive: return Palette.cyan
         case .share: return Palette.blue
+        case .convert: return Palette.positive
         case .trash: return Palette.negative
         }
     }
@@ -53,11 +57,13 @@ enum ShelfDropZone: Int, CaseIterable, Identifiable {
     /// шириной `width`.
     ///
     /// Поля панели и промежутки между колонками достаются ближайшему разделу:
-    /// промахнуться мимо всех четырёх, держа файл над панелью, нельзя.
+    /// промахнуться мимо всех разделов, держа файл над панелью, нельзя.
     static func at(x: CGFloat, width: CGFloat, inset: CGFloat = NotchStyle.bodyInset) -> ShelfDropZone {
         let usable = max(1, width - 2 * inset)
-        let share = (x - inset) / usable
-        let index = Int((share * CGFloat(allCases.count)).rounded(.down))
+        let spacing = ShelfPanel.tileSpacing
+        let count = CGFloat(allCases.count)
+        let step = (usable + spacing) / count
+        let index = Int(((x - inset + spacing / 2) / step).rounded(.down))
         return ShelfDropZone(rawValue: min(max(index, 0), allCases.count - 1)) ?? .shelf
     }
 }

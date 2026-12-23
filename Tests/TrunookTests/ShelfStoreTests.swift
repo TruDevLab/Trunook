@@ -25,7 +25,7 @@ struct ShelfStoreTests {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let store = ShelfStore()
-        #expect(store.add(urls) == 1)
+        #expect(store.add(urls + urls) == 1)
         #expect(store.add(urls) == 0)
         #expect(store.items.count == 1)
     }

@@ -21,10 +21,11 @@ enum ProviderMark {
     /// Готовые картинки: значок рисуется на каждый кадр строки, а строк
     /// в списке столько же, сколько команд.
     private static var cache: [String: NSImage] = [:]
+    private static let cacheLock = NSLock()
 
     static func image(for provider: AIProvider, size: CGFloat) -> NSImage {
         let key = provider.rawValue + "@" + String(format: "%.1f", size)
-        if let ready = cache[key] { return ready }
+        if let ready = cacheLock.withLock({ cache[key] }) { return ready }
 
         let box = NSSize(width: size, height: size)
         let image = NSImage(size: box, flipped: true) { rect in
@@ -42,8 +43,14 @@ enum ProviderMark {
         // Шаблон: цвет задаёт тот, кто показывает, — в строке приглушённый,
         // в меню системный. Своего цвета у значка нет.
         image.isTemplate = true
-        cache[key] = image
-        return image
+        // Одно и то же изображение могут запросить одновременно привычные
+        // представления и фоновые проверки. Публикуем результат под замком,
+        // оставляя уже созданную картинку, если другой запрос был первым.
+        return cacheLock.withLock {
+            if let ready = cache[key] { return ready }
+            cache[key] = image
+            return image
+        }
     }
 
     // MARK: - Сами марки

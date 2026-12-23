@@ -105,8 +105,6 @@ extension SettingsView {
                 }
 
                 powerSavingCard
-                permissionsCard
-                hotKeysCard
         }
     }
 

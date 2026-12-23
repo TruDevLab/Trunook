@@ -93,17 +93,17 @@ struct WakeGuardTests {
         #expect(!guardian.isOn)
     }
 
-    /// Шкала каждый раз встаёт на полчаса, а не на прошлый выбор.
-    @Test("По умолчанию полчаса, и шкала возвращается к ним")
-    func полчасаПоУмолчанию() {
+    /// Шкала каждый раз встаёт на четверть часа, а не на прошлый выбор.
+    @Test("По умолчанию четверть часа, и шкала возвращается к ним")
+    func четвертьЧасаПоУмолчанию() {
         let defaults = UserDefaults(suiteName: "trunook-tests-\(UUID().uuidString)")!
         let settings = Settings(defaults: defaults)
         let guardian = WakeGuard(settings: settings)
-        #expect(guardian.limitMinutes == 30)
-        #expect(guardian.draftMinutes == 30)
+        #expect(guardian.limitMinutes == 15)
+        #expect(guardian.draftMinutes == 15)
         guardian.draftMinutes = 90
         guardian.resetDraft()
-        #expect(guardian.draftMinutes == 30)
+        #expect(guardian.draftMinutes == 15)
         #expect(!settings.caffeineLidClosed, "крышка по умолчанию не держится")
     }
 

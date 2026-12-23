@@ -123,8 +123,8 @@ enum SettingsStyle {
     // MARK: Размер окна
 
     /// Основание, от которого считается окно. Подобрано под сто процентов.
-    static let baseWindow = CGSize(width: 210 + 460, height: 640)
-    static var sidebarWidth: CGFloat { scaled(210) }
+    static let baseWindow = CGSize(width: 240 + 560, height: 680)
+    static var sidebarWidth: CGFloat { scaled(240) }
 
     /// Окно растёт вместе с текстом — иначе выросшие строки обрезались бы
     /// прежней рамой. Потолок задаёт экран: `SettingsWindowController`

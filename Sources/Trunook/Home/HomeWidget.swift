@@ -171,8 +171,8 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .music: return [.full, .small, .wide, .threeWide, .large]
         case .schedule: return [.fullTall, .wide, .threeWide, .full, .large]
-        // Плитки в один ряд получают ленту дня, в два — шкалу с часами
-        // сбоку. Размера 1×1 нет: в одну клетку не встаёт ни то ни другое.
+        // Лента дня во всех размерах; в два ряда под ней — строка
+        // ближайшего дела. Размера 1×1 нет: в клетку лента не встаёт.
         case .timeline: return [.fullTall, .large, .full, .threeWide, .wide]
         case .month: return [.large]
         case .tasks: return [.full, .wide, .threeWide, .large, .fullTall]

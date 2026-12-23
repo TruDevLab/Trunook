@@ -35,15 +35,15 @@ final class ShelfStore: ObservableObject {
     /// Положить файлы на полку. Уже лежащие не задваиваются.
     @discardableResult
     func add(_ urls: [URL]) -> Int {
-        let existing = Set(items.map(\.url))
+        var existing = Set(items.map(\.url))
         let fresh = urls
             .map { ShelfItem(url: $0) }
-            .filter { !existing.contains($0.url) }
+            .filter { existing.insert($0.url).inserted }
         guard !fresh.isEmpty else { return 0 }
 
         // Свежие сверху: последнее положенное человек ищет первым.
         items = (fresh + items).prefix(Self.limit).map { $0 }
-        fresh.forEach(loadThumbnail)
+        fresh.prefix(Self.limit).forEach(loadThumbnail)
         DebugLog.write("полка: принято \(fresh.count), всего \(items.count)")
         return fresh.count
     }

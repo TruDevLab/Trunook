@@ -87,7 +87,7 @@ enum NotchScreenChoice {
             // он выезжает, только когда руку подвели к полоске, и возвращается,
             // как только с ним закончили.
             if isBusy, let alive { return alive }
-            return screens.first { $0.id != home && $0.trigger.contains(cursor) }?.id ?? home
+            return screens.first { $0.id != home && contains($0.trigger, cursor) }?.id ?? home
         }
     }
 
@@ -100,8 +100,8 @@ enum NotchScreenChoice {
     /// С границами включительно. Курсор, упёртый в верхнюю кромку, даёт `y`,
     /// равный `maxY`, а `CGRect.contains` верхнюю границу не включает:
     /// курсор у самой чёлки не принадлежал бы ни одному экрану.
-    private static func contains(_ frame: CGRect, _ point: CGPoint) -> Bool {
-        point.x >= frame.minX && point.x <= frame.maxX
+    static func contains(_ frame: CGRect, _ point: CGPoint) -> Bool {
+        !frame.isEmpty && point.x >= frame.minX && point.x <= frame.maxX
             && point.y >= frame.minY && point.y <= frame.maxY
     }
 }
@@ -166,7 +166,7 @@ final class NotchScreens {
         case .all:
             guard let current = host.activeID else { return false }
             if isBusy { return true }
-            return current == home && !foreignTriggers.contains { $0.contains(cursor) }
+            return current == home && !foreignTriggers.contains { NotchScreenChoice.contains($0, cursor) }
         }
     }
 }

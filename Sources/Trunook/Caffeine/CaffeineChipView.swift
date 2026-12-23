@@ -13,6 +13,7 @@ struct CaffeineChip: Equatable {
     /// Срока нет: держим, пока не выключат. Показывать тогда нечего,
     /// и вместо цифр стоит знак бесконечности.
     let isEndless: Bool
+    var isAutomatic = false
 }
 
 /// Горящая чашка — полоска, расширяющая вырез вбок.
@@ -33,6 +34,7 @@ struct CaffeineChipView: View {
     /// на экране — это уже ответ на вопрос «включено ли», и единственное,
     /// что от неё ещё нужно, — переставить или снять срок.
     let onOpen: () -> Void
+    var onOpenPrivacy: (() -> Void)?
 
     static let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
     private static let symbolSize: CGFloat = 11
@@ -45,6 +47,7 @@ struct CaffeineChipView: View {
     /// Самая длинная форма записи. Восьмёрки, потому что в моноширинных
     /// цифрах они не у́же прочих, а мерить надо по худшему случаю.
     private static func widest(chip: CaffeineChip) -> String {
+        if chip.isAutomatic { return t("ИИ") }
         if chip.isEndless { return endless }
         return chip.showsHours ? "8:88:88" : "88:88"
     }
@@ -72,34 +75,20 @@ struct CaffeineChipView: View {
         // В энергосбережении — раз в секунду (`ENERGY.md`, Р3).
         TimelineView(.periodic(from: .now, by: power.saving ? 1 : 0.5)) { context in
             let chip = wake.chip ?? CaffeineChip(showsHours: false, isEndless: true)
-            HStack(spacing: 0) {
-                side(chip) {
-                    Image(systemName: "cup.and.saucer.fill")
-                        .font(.system(size: Self.symbolSize, weight: .semibold))
-                        .foregroundStyle(Palette.caffeine)
-                }
-
-                // Зазор ровно по ширине аппаратного выреза.
-                Spacer(minLength: 0)
-                    .frame(width: metrics.notchWidth)
-
-                side(chip) {
-                    Text(Self.label(endsAt: wake.endsAt, now: context.date))
-                        .font(Font(Self.font))
-                        // Моноширинные цифры: пропорциональные дёргали бы
-                        // строку на каждой смене секунды.
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
+            CompactChip(metrics: metrics, sideWidth: Self.sideWidth(chip: chip), onOpen: onOpen, onOpenPrivacy: onOpenPrivacy) {
+                Image(systemName: "cup.and.saucer.fill")
+                    .font(.system(size: Self.symbolSize, weight: .semibold))
+                    .foregroundStyle(Palette.caffeine)
+            } trailing: {
+                Text(Self.label(endsAt: wake.endsAt, now: context.date, automatic: chip.isAutomatic))
+                    .font(Font(Self.font))
+                    // Моноширинные цифры: пропорциональные дёргали бы
+                    // строку на каждой смене секунды.
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .frame(width: Self.width(metrics: metrics, chip: chip),
-                   height: metrics.notchHeight)
-            // Нажимается вся полоса, а не только буквы: в середине её
-            // закрывает сама чёлка, и мимо значка с цифрами попасть некуда.
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
             .notchHint(t("Бодрость"), bubble: t("Выбрать срок"))
         }
     }
@@ -110,7 +99,8 @@ struct CaffeineChipView: View {
     /// на глаз разницу между «осталось 0:00» и «срок вышел» не поймать,
     /// а вторая половина минуты в первой же секунде — обычная ошибка
     /// округления вниз.
-    static func label(endsAt: Date?, now: Date) -> String {
+    static func label(endsAt: Date?, now: Date, automatic: Bool = false) -> String {
+        if automatic { return t("ИИ") }
         guard let endsAt else { return endless }
         let left = endsAt.timeIntervalSince(now)
         // Ноль, а не отрицательное: срок мог выйти раньше, чем полоска
@@ -119,23 +109,13 @@ struct CaffeineChipView: View {
         // читалось бы как «уже кончилось».
         return TimerService.clock(max(0, left))
     }
-
-    /// Содержимое центрируется в своей полосе — так запас распределяется
-    /// поровну между кромкой острова и краем выреза.
-    private func side<Content: View>(
-        _ chip: CaffeineChip,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        content()
-            .frame(width: Self.sideWidth(chip: chip))
-    }
 }
 
 extension WakeGuard {
     /// Описание полоски. `nil` — чашка погашена, и вырез остаётся свёрнутым.
     var chip: CaffeineChip? {
         guard isOn else { return nil }
-        guard let endsAt else { return CaffeineChip(showsHours: false, isEndless: true) }
+        guard let endsAt else { return CaffeineChip(showsHours: false, isEndless: true, isAutomatic: isAutomatic) }
         return CaffeineChip(
             showsHours: endsAt.timeIntervalSinceNow >= 3600,
             isEndless: false

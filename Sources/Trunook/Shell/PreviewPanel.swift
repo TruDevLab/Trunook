@@ -1,13 +1,13 @@
+import AppKit
 import SwiftUI
 import TrunookXPC
 
 /// Что может стоять в мини-виде при наведении.
 ///
 /// Активных событий бывает несколько разом — играет музыка, горит чашка,
-/// скоро встреча. Мини-вид показывает одно, остальные — миниатюрами
-/// в крыльях у чёлки (первое справа, второе слева); нажатие по миниатюре
-/// переключает. Каждое новое наведение начинает с первого.
-enum PreviewItem: Equatable {
+/// скоро встреча. Мини-вид показывает одно, а вкладки под строкой позволяют
+/// выбрать любое из доступных. Каждое новое наведение начинает с первого.
+enum PreviewItem: Hashable {
     case music
     case caffeine
     case meeting
@@ -57,9 +57,23 @@ enum PreviewItem: Equatable {
         return items.first
     }
 
-    /// Миниатюры в крыльях — все, кроме показанного, не больше двух.
-    static func alternates(in items: [PreviewItem], shown: PreviewItem?) -> [PreviewItem] {
-        Array(items.filter { $0 != shown }.prefix(2))
+    /// Приоритет определяет первый экран, а порядок вкладок фиксирован.
+    /// Музыка не должна перемещаться из-под курсора при начале трека.
+    static func tabs(in items: [PreviewItem]) -> [PreviewItem] {
+        [.music, .meeting, .caffeine].filter { items.contains($0) }
+    }
+
+    func tabTitle(event: CalendarItem?) -> String {
+        switch self {
+        case .music: return t("Музыка")
+        case .caffeine: return t("Бодрость")
+        case .meeting:
+            switch event?.source {
+            case .reminder: return t("Напоминание")
+            case .things: return t("Задача")
+            default: return t("Встреча")
+            }
+        }
     }
 }
 
@@ -76,7 +90,7 @@ struct PreviewPanel: View {
     var caffeine: CaffeineChip? = nil
     /// До какого времени держится экран — подпись чашки.
     var caffeineEndsAt: Date? = nil
-    /// Что выбрали миниатюрой в крыле. `nil` — первое по важности.
+    /// Что выбрали вкладкой. `nil` — первое по важности.
     var selection: PreviewItem? = nil
     let metrics: NotchMetrics
     /// Точка отсчёта бегущей строки — момент наведения.
@@ -86,22 +100,41 @@ struct PreviewPanel: View {
     let onSkip: (Double) -> Void
     /// Подключиться к встрече по её ссылке.
     let onJoin: (URL) -> Void
-    /// Нажали миниатюру в крыле — показать это событие.
+    /// Нажали вкладку — показать это событие.
     var onSelect: (PreviewItem) -> Void = { _ in }
     /// Нажали строку чашки — панель бодрости.
     var onOpenCaffeine: () -> Void = {}
     /// Музыка включена в настройках: при тишине в мини-виде строка
     /// «Ничего не играет», которая запускает плеер.
     var musicIdle = false
-    /// Мини-вид показан — миниатюры выпрыгивают из-под чёлки следом за строкой.
-    var wingsShown = true
+    /// Переключатель проявляется вместе со строкой мини-вида.
+    var tabsShown = true
     /// Имя плеера из настроек — для подсказки строки «Ничего не играет».
     var playerName: String? = nil
     /// Нажали строку «Ничего не играет» — запустить плеер и включить музыку.
     var onStartPlayer: () -> Void = {}
 
-    /// Сторона миниатюры в крыле.
-    static var alternateSize: CGFloat { ActivityLayout.iconSize - 2 }
+    private static let tabFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+    private static let tabHeight: CGFloat = 22
+    private static let tabSpacing: CGFloat = 3
+    private static let tabPadding: CGFloat = 10
+    private static let selectorInset: CGFloat = 2
+    private static let selectorGap: CGFloat = 4
+    private static let selectorBottomPadding: CGFloat = 8
+    private static let singleBottomPadding: CGFloat = 12
+
+    static let selectorExtraHeight = tabHeight + 2 * selectorInset + selectorGap
+        + selectorBottomPadding - singleBottomPadding
+
+    private static func tabWidth(_ item: PreviewItem, event: CalendarItem?) -> CGFloat {
+        max(58, ceil(TextMeasure.width(item.tabTitle(event: event), font: tabFont)) + 2 * tabPadding)
+    }
+
+    static func selectorWidth(items: [PreviewItem], event: CalendarItem?) -> CGFloat {
+        guard items.count > 1 else { return 0 }
+        return items.reduce(0) { $0 + tabWidth($1, event: event) }
+            + CGFloat(items.count - 1) * tabSpacing + 2 * selectorInset
+    }
 
     /// Есть ли что показывать про музыку.
     ///
@@ -127,7 +160,8 @@ struct PreviewPanel: View {
     }
 
     /// Строка чашки: «Экран не гаснет · до 14:35» или «без срока».
-    static func caffeineText(endsAt: Date?) -> String {
+    static func caffeineText(endsAt: Date?, automatic: Bool = false) -> String {
+        if automatic { return t("Бодрость на время работы ИИ") }
         guard let endsAt else { return t("Экран не гаснет · без срока") }
         let formatter = DateFormatter()
         formatter.locale = Settings.shared.language.locale
@@ -138,11 +172,11 @@ struct PreviewPanel: View {
 
     /// Текст строки для показанного события.
     static func text(
-        for item: PreviewItem?, track: NowPlaying?, event: CalendarItem?, caffeineEndsAt: Date?
+        for item: PreviewItem?, track: NowPlaying?, event: CalendarItem?, caffeineEndsAt: Date?, automatic: Bool = false
     ) -> String {
         switch item {
         case .music: return hasTrack(track) ? text(track: track) : t("Ничего не играет")
-        case .caffeine: return caffeineText(endsAt: caffeineEndsAt)
+        case .caffeine: return caffeineText(endsAt: caffeineEndsAt, automatic: automatic)
         case .meeting: return text(track: nil, event: event)
         case nil: return text(track: nil, event: nil)
         }
@@ -163,11 +197,11 @@ struct PreviewPanel: View {
     /// Раскладка одной строки — для показанного события.
     private static func rowLayout(
         _ item: PreviewItem?, track: NowPlaying?, event: CalendarItem?, caffeineEndsAt: Date?,
-        minimumWidth: CGFloat
+        minimumWidth: CGFloat, automatic: Bool
     ) -> ActivityLayout {
         let join = item == .meeting && event?.link != nil
         return ActivityLayout(
-            text: text(for: item, track: track, event: event, caffeineEndsAt: caffeineEndsAt),
+            text: text(for: item, track: track, event: event, caffeineEndsAt: caffeineEndsAt, automatic: automatic),
             trailing: nil,
             minimumWidth: minimumWidth,
             trailingExtra: (item == .music && hasTrack(track) ? skipRoom(track) : 0)
@@ -177,11 +211,8 @@ struct PreviewPanel: View {
 
     /// Ширина мини-вида.
     ///
-    /// Когда событий несколько, ширина — **одна на все**: самая широкая
-    /// из строк. Иначе переключение меняло бы ширину, миниатюра в крыле
-    /// уезжала бы из-под курсора, и курсор, оказавшийся за краем, сворачивал
-    /// мини-вид — нажатие «ничего не переключало и закрывало» (поймал
-    /// пользователь). И не уже, чем нужно крыльям под миниатюры.
+    /// Ширина одна для всех вкладок, чтобы переключение не сдвигало кнопки.
+    /// Учитываем и самую широкую строку, и подписи переключателя.
     static func layout(
         track: NowPlaying?,
         event: CalendarItem?,
@@ -195,21 +226,31 @@ struct PreviewPanel: View {
         let shown = PreviewItem.shown(in: items, selection: selection)
         guard items.count > 1 else {
             return rowLayout(shown, track: track, event: event, caffeineEndsAt: caffeineEndsAt,
-                             minimumWidth: metrics.closed.width)
+                             minimumWidth: metrics.closed.width, automatic: caffeine?.isAutomatic == true)
         }
-        let wings = metrics.notchWidth
-            + 2 * (alternateSize + wingInset + NotchStyle.shoulderInset + 4)
+        let selectorFloor = selectorWidth(items: items, event: event)
+            + ActivityLayout.leadingPadding + ActivityLayout.trailingPadding
             - ActivityLayout.overhangBeyondNotch
-        let floor = max(metrics.closed.width, wings)
+        let floor = max(metrics.closed.width, selectorFloor)
         let widest = items.map {
-            rowLayout($0, track: track, event: event, caffeineEndsAt: caffeineEndsAt, minimumWidth: floor).panelWidth
+            rowLayout($0, track: track, event: event, caffeineEndsAt: caffeineEndsAt, minimumWidth: floor, automatic: caffeine?.isAutomatic == true).panelWidth
         }.max() ?? 0
         return rowLayout(shown, track: track, event: event, caffeineEndsAt: caffeineEndsAt,
-                         minimumWidth: max(floor, widest - ActivityLayout.overhangBeyondNotch))
+                         minimumWidth: max(floor, widest - ActivityLayout.overhangBeyondNotch), automatic: caffeine?.isAutomatic == true)
     }
 
-    /// Отступ миниатюры от края панели.
-    static let wingInset: CGFloat = 10
+    static func size(
+        track: NowPlaying?, event: CalendarItem?, caffeine: CaffeineChip? = nil,
+        caffeineEndsAt: Date? = nil, selection: PreviewItem? = nil,
+        musicIdle: Bool = false, metrics: NotchMetrics
+    ) -> CGSize {
+        let layout = Self.layout(track: track, event: event, caffeine: caffeine,
+                                 caffeineEndsAt: caffeineEndsAt, selection: selection,
+                                 musicIdle: musicIdle, metrics: metrics)
+        let base = metrics.activity(width: layout.panelWidth)
+        let items = PreviewItem.items(track: track, event: event, caffeine: caffeine, musicIdle: musicIdle)
+        return CGSize(width: base.width, height: base.height + (items.count > 1 ? selectorExtraHeight : 0))
+    }
 
     /// Шаг перемотки.
     static let skipStep: Double = 10
@@ -218,7 +259,8 @@ struct PreviewPanel: View {
     /// тем же расчётом, что у кнопок ответа в плашках: одной мерой и для
     /// ширины, и для вёрстки.
     static func skipRoom(_ track: NowPlaying?) -> CGFloat {
-        let count: CGFloat = TrackLike.supports(track) ? 3 : 2
+        let count: CGFloat = (TrackLike.supports(track) ? 1 : 0) + (track?.seekSupported == false ? 0 : 2)
+        guard count > 0 else { return 0 }
         return ActivityLayout.spacing + count * ActivityView.answerDiameter + (count - 1) * ActivityView.answerSpacing
     }
 
@@ -226,7 +268,6 @@ struct PreviewPanel: View {
         PreviewItem.items(track: track, event: event, caffeine: caffeine, musicIdle: musicIdle)
     }
     private var shown: PreviewItem? { PreviewItem.shown(in: items, selection: selection) }
-    private var alternates: [PreviewItem] { PreviewItem.alternates(in: items, shown: shown) }
 
     private var layout: ActivityLayout {
         Self.layout(track: track, event: event, caffeine: caffeine, caffeineEndsAt: caffeineEndsAt,
@@ -234,25 +275,49 @@ struct PreviewPanel: View {
     }
 
     var body: some View {
-        row
-            .padding(.leading, ActivityLayout.leadingPadding)
-            .padding(.trailing, ActivityLayout.trailingPadding)
-            .padding(.top, metrics.notchHeight + 6)
-            .padding(.bottom, 12)
-            .foregroundStyle(.white)
-            // Остальные события — выше строки, в крыльях у самой чёлки:
-            // там пусто в любом случае, и строка остаётся строкой одного
-            // события, а не перечнем.
-            .overlay(alignment: .topTrailing) {
-                if let first = alternates.first {
-                    wingThumb(first).notchCascade(4, shown: wingsShown, scale: 0.4, lift: -8, pop: true)
-                }
+        VStack(spacing: Self.selectorGap) {
+            row.frame(maxWidth: .infinity, alignment: .leading)
+            if items.count > 1 {
+                selector
+                    .notchCascade(4, shown: tabsShown, scale: 0.96, lift: 3)
+                    .allowsHitTesting(tabsShown)
             }
-            .overlay(alignment: .topLeading) {
-                if alternates.count > 1 {
-                    wingThumb(alternates[1]).notchCascade(6, shown: wingsShown, scale: 0.4, lift: -8, pop: true)
+        }
+        .padding(.leading, ActivityLayout.leadingPadding)
+        .padding(.trailing, ActivityLayout.trailingPadding)
+        .padding(.top, metrics.notchHeight + 6)
+        .padding(.bottom, items.count > 1 ? Self.selectorBottomPadding : Self.singleBottomPadding)
+        .foregroundStyle(.white)
+    }
+
+    private var selector: some View {
+        HStack(spacing: Self.tabSpacing) {
+            ForEach(PreviewItem.tabs(in: items), id: \.self) { item in
+                let selected = item == shown
+                Button {
+                    if !selected { onSelect(item) }
+                } label: {
+                    Text(item.tabTitle(event: event))
+                        .font(Font(Self.tabFont))
+                        .foregroundStyle(.white.opacity(selected ? 1 : NotchStyle.titleOpacity))
+                        .lineLimit(1)
+                        .frame(width: Self.tabWidth(item, event: event), height: Self.tabHeight)
+                        .background {
+                            Capsule().fill(.white.opacity(selected ? 0.20 : 0))
+                        }
+                        .contentShape(Capsule())
                 }
+                .buttonStyle(PressableStyle())
+                .accessibilityLabel(hint(for: item))
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
+        }
+        .padding(Self.selectorInset)
+        .background(Capsule().fill(.black.opacity(0.38)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+        .fixedSize()
+        .frame(maxWidth: .infinity)
+        .animation(NotchMotion.timed(.easeInOut(duration: 0.15)), value: shown)
     }
 
     @ViewBuilder
@@ -265,7 +330,7 @@ struct PreviewPanel: View {
                 HStack(spacing: ActivityLayout.spacing) {
                     caffeineIcon(size: ActivityLayout.iconSize)
                     MarqueeText(
-                        text: Self.caffeineText(endsAt: caffeineEndsAt),
+                        text: Self.caffeineText(endsAt: caffeineEndsAt, automatic: caffeine?.isAutomatic == true),
                         font: ActivityLayout.textFont,
                         availableWidth: layout.textWidth,
                         startDate: startDate
@@ -322,45 +387,18 @@ struct PreviewPanel: View {
                     MeetingJoinButton(url: link, provider: event?.link?.provider.title, action: onJoin)
                 }
 
-                if shown == .music, Self.hasTrack(track) {
+                if shown == .music, Self.hasTrack(track), Self.skipRoom(track) > 0 {
                     HStack(spacing: ActivityView.answerSpacing) {
                         if TrackLike.supports(track) { TrackLikeButton() }
-                        skipButton(symbol: "gobackward.10", hint: t("Назад на 10 секунд"), delta: -Self.skipStep)
-                        skipButton(symbol: "goforward.10", hint: t("Вперёд на 10 секунд"), delta: Self.skipStep)
+                        if track?.seekSupported != false {
+                            skipButton(symbol: "gobackward.10", hint: t("Назад на 10 секунд"), delta: -Self.skipStep)
+                            skipButton(symbol: "goforward.10", hint: t("Вперёд на 10 секунд"), delta: Self.skipStep)
+                        }
                     }
                     .fixedSize()
                 }
             }
         }
-    }
-
-    /// Миниатюра события в крыле: обложка, чашка или значок встречи.
-    private func wingThumb(_ item: PreviewItem) -> some View {
-        let side = Self.alternateSize
-        let shape = RoundedRectangle(cornerRadius: NotchStyle.artRadius - 1, style: .continuous)
-        return Button { onSelect(item) } label: {
-            Group {
-                switch item {
-                case .music: artwork
-                case .caffeine: caffeineIcon(size: side)
-                case .meeting:
-                    shape.fill((event?.color ?? .white).opacity(0.22))
-                        .overlay(
-                            Image(systemName: event?.symbol ?? "calendar")
-                                .font(.system(size: NotchStyle.font(10), weight: .semibold))
-                                .foregroundStyle(event?.color ?? .white)
-                        )
-                }
-            }
-            .frame(width: side, height: side)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.35), lineWidth: 1))
-            .contentShape(shape)
-        }
-        .buttonStyle(PressableStyle())
-        .notchHint(hint(for: item))
-        .padding(.top, max(2, (metrics.notchHeight - side) / 2))
-        .padding(.horizontal, NotchStyle.shoulderInset + Self.wingInset)
     }
 
     private func hint(for item: PreviewItem) -> String {

@@ -9,25 +9,6 @@ import SwiftUI
 /// от программ, звонок попал в «Календарь» просто по соседству со встречами —
 /// и пользователь справедливо спросил, при чём тут календарь.
 extension SettingsView {
-    /// Сначала то, что вырез сообщает сам, потом то, что спрашивает.
-    ///
-    /// Двумя маленькими группами: в `Group` помещается не больше десяти
-    /// видов, и запас на следующие карточки лучше оставить сразу.
-    var notificationsSection: some View {
-        Group {
-            Group {
-                plashkiCard
-                meetingsCard
-                breaksCard
-            }
-            Group {
-                callsCard
-                questionsCard
-                questionsTryCard
-            }
-        }
-    }
-
     /// Что вырез сообщает сам: трек, копирование, заряд, погода.
     var plashkiCard: some View {
         section(t("Плашки событий"), icon: "bell.badge") {
@@ -40,7 +21,7 @@ extension SettingsView {
                 }
                 .pickerStyle(.menu)
                 hint(t("Как долго держатся плашки событий."))
-                hint(t("Наведение на вырез убирает плашку в любом случае."))
+                hint(t("Смахните двумя пальцами вверх по плашке, чтобы закрыть её."))
             }
             .accessibilityElement(children: .combine)
 
@@ -97,6 +78,27 @@ extension SettingsView {
                 .pickerStyle(.menu)
                 .disabled(!settings.weatherEnabled)
             }
+        }
+    }
+
+    var privacyCard: some View {
+        section(t("Активность устройств"), icon: "lock.shield") {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(t("Индикаторы камеры, микрофона и захвата экрана"),
+                       isOn: settings.binding(\.privacyIndicatorsEnabled))
+                hint(t("При активности устройств в чёлке мигает красная точка. Нажмите её, чтобы увидеть устройства, приложения и время использования."))
+                hint(t("Для захвата экрана используются доступные сведения Пункта управления macOS. Универсальный доступ помогает показать системные подробности."))
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    var systemEventsCard: some View {
+        section(t("Системные события"), icon: "switch.2") {
+            Toggle(t("Смена устройства звука"), isOn: settings.binding(\.audioRouteNotices))
+            Toggle(t("Низкий заряд Bluetooth-устройств"), isOn: settings.binding(\.bluetoothBatteryNotices))
+            Toggle(t("Отключение VPN"), isOn: settings.binding(\.vpnDisconnectNotices))
+            Toggle(t("Подключение внешних дисков"), isOn: settings.binding(\.externalDiskNotices))
         }
     }
 

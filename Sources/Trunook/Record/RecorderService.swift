@@ -3,15 +3,15 @@ import AVFoundation
 import AppKit
 import Foundation
 
-/// Запись разговора и всё, что происходит с ней дальше.
+/// Аудиозаметка с микрофона и её последующая обработка.
 ///
 /// Один заход — четыре разные работы подряд: пишем звук, сводим дорожки,
 /// расшифровываем, просим модель о пересказе. Держать их порознь не выйдет:
 /// у них общее состояние, общий отказ на середине и одна плашка на всё
 /// время. Отсюда и служба.
 ///
-/// **Ничего не делает при выключенной настройке.** Ни отвода, ни доступа
-/// к звуку системы, ни временных файлов — то же правило, что
+/// **Ничего не делает при выключенной настройке.** Ни доступа
+/// к микрофону, ни временных файлов — то же правило, что
 /// у синхронизации с Obsidian.
 final class RecorderService: ObservableObject {
     /// Чем занята запись прямо сейчас.
@@ -62,12 +62,8 @@ final class RecorderService: ObservableObject {
     private let client: ModelClient
 
     private let microphone = MicrophoneCapture()
-    /// Отвод звука системы. `Any`, потому что тип доступен только с macOS
-    /// 14.2, а служба живёт и на более старых — там просто без него.
-    private var tap: Any?
-    private var tapFile: AVAudioFile?
     private var microphoneURL: URL?
-    private var tapURL: URL?
+    private var isRequestingMicrophone = false
 
     init(
         settings: Settings = .shared,
@@ -97,8 +93,7 @@ final class RecorderService: ObservableObject {
 
     /// Сколько уже пишем.
     ///
-    /// По настенным часам, а не по кадрам: кадры знает только микрофон,
-    /// а запись бывает и без него — с одним звуком системы.
+    /// По настенным часам, чтобы отсчёт продолжался до остановки.
     var elapsed: TimeInterval {
         guard let startedAt else { return 0 }
         return Date().timeIntervalSince(startedAt)
@@ -106,146 +101,64 @@ final class RecorderService: ObservableObject {
 
     // MARK: - Пуск и остановка
 
-    /// Аудиозаметка: только микрофон.
     func toggleNote() {
-        toggle(withSystemAudio: false)
+        if phase.isRecording { stop() }
+        else if phase == .idle { start() }
     }
 
-    /// Запись встречи: микрофон и звук системы.
-    func toggleMeeting() {
-        toggle(withSystemAudio: true)
-    }
-
-    func toggle(withSystemAudio: Bool) {
-        if phase.isRecording {
-            stop()
-        } else if phase == .idle {
-            start(withSystemAudio: withSystemAudio)
-        }
-        // Занята сведением или расшифровкой — нажатие проходит молча:
-        // прервать на середине значило бы выбросить уже записанное.
-    }
-
-    func start(withSystemAudio: Bool) {
-        guard phase == .idle else { return }
+    func start() {
+        guard phase == .idle, !isRequestingMicrophone else { return }
         guard Self.isSupported else {
-            onFailure?(t("Запись разговора требует macOS 26"))
+            onFailure?(t("Аудиозаметки требуют macOS 26"))
             return
         }
-        guard settings.recordEnabled else { return }
+        guard settings.recordEnabled, settings.notesEnabled else { return }
 
-        // Микрофон спрашиваем до всего остального: без него запись встречи
-        // выйдет односторонней, а аудиозаметка — пустой.
+        isRequestingMicrophone = true
         VoiceAccess.requestMicrophone { [weak self] granted in
             guard let self else { return }
+            self.isRequestingMicrophone = false
             guard granted else {
                 self.onFailure?(t("Нужен доступ к микрофону"))
                 return
             }
-            self.begin(withSystemAudio: withSystemAudio)
+            guard self.phase == .idle, self.settings.recordEnabled, self.settings.notesEnabled else { return }
+            self.begin()
         }
     }
 
-    private func begin(withSystemAudio: Bool) {
+    private func begin() {
         let stamp = String(UUID().uuidString.prefix(8))
-        let folder = FileManager.default.temporaryDirectory
-        let target = folder.appendingPathComponent("trunook-mic-\(stamp).caf")
-        microphoneURL = microphone.start(to: target) ? target : nil
-
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("trunook-mic-\(stamp).caf")
+        guard microphone.start(to: target) else {
+            try? FileManager.default.removeItem(at: target)
+            onFailure?(t("Записывать нечем"))
+            return
+        }
+        microphoneURL = target
         microphone.onLevel = { [weak self] value in
             guard let self, self.phase.isRecording else { return }
             self.level = value
         }
-
         startedAt = Date()
         phase = .recording
-
-        guard withSystemAudio, #available(macOS 14.2, *) else {
-            announceStart()
-            return
-        }
-        openTap(at: folder.appendingPathComponent("trunook-sys-\(stamp).caf"))
-    }
-
-    @available(macOS 14.2, *)
-    private func openTap(at url: URL) {
-        SystemAudioTap.open { [weak self] session in
-            guard let self else {
-                session?.close()
-                return
-            }
-            guard let session, self.phase.isRecording else {
-                session?.close()
-                self.announceStart()
-                return
-            }
-            do {
-                tapFile = try AVAudioFile(forWriting: url, settings: session.pcmFormat.settings)
-            } catch {
-                DebugLog.write("запись: файл звука системы не открылся — \(error.localizedDescription)")
-                session.close()
-                self.announceStart()
-                return
-            }
-            // Пишем прямо на потоке звуковой подсистемы, как и микрофон:
-            // перекладывать буфер на свою очередь значило бы копировать его
-            // целиком — он живёт только до конца обработчика.
-            session.onBuffer = { [weak self] buffer in
-                try? self?.tapFile?.write(from: buffer)
-            }
-            session.start { started in
-                if started {
-                    self.tap = session
-                    self.tapURL = url
-                } else {
-                    session.close()
-                    self.tapFile = nil
-                }
-                self.announceStart()
-            }
-        }
-    }
-
-    /// Не записалось ни то ни другое — сказать сразу, а не показывать час
-    /// идущую полоску, за которой пустой файл.
-    private func announceStart() {
-        guard phase.isRecording else { return }
-        guard !sources.isEmpty else {
-            DebugLog.write("запись: не пошла ни одна дорожка")
-            reset()
-            onFailure?(t("Записывать нечем"))
-            return
-        }
-        DebugLog.write("запись: пошла, дорожек \(sources.count)")
-    }
-
-    private var sources: [URL] {
-        [microphoneURL, tapURL].compactMap { $0 }
+        DebugLog.write("аудиозаметка: запись микрофона началась")
     }
 
     func stop() {
         guard phase.isRecording else { return }
-
         microphone.stop()
-        if #available(macOS 14.2, *), let session = tap as? SystemAudioTap {
-            session.close()
-        }
-        tap = nil
-        tapFile = nil
         level = 0
-
-        let recorded = sources
         let started = startedAt ?? Date()
         lastDuration = elapsed
         startedAt = nil
-        guard !recorded.isEmpty else {
+        guard let source = microphoneURL else {
             reset()
             return
         }
-
         phase = .mixing
-        DebugLog.write("запись: остановлена, обрабатываю")
-        Task { await process(sources: recorded, startedAt: started) }
+        DebugLog.write("аудиозаметка: запись остановлена, обрабатываю")
+        Task { await process(sources: [source], startedAt: started) }
     }
 
     private func reset() {
@@ -253,7 +166,6 @@ final class RecorderService: ObservableObject {
         startedAt = nil
         level = 0
         microphoneURL = nil
-        tapURL = nil
     }
 
     // MARK: - Обработка
@@ -294,12 +206,7 @@ final class RecorderService: ObservableObject {
         }
 
         phase = .thinking
-        // Кто говорил, решает число дорожек, а не то, какую кнопку нажали:
-        // нажать можно «записать встречу», а звук собеседников не записаться.
-        // Тогда в расшифровке всё равно один голос, и обещать модели разговор
-        // значило бы просить её выдумать второго участника.
-        let kind: TranscriptSummary.Kind = sources.count > 1 ? .conversation : .dictation
-        let summary = await summarize(transcript, kind: kind)
+        let summary = await summarize(transcript)
 
         // Заметка собирается и без расшифровки, и без пересказа: запись
         // сделана, и потерять её из-за молчащей модели нельзя.
@@ -328,8 +235,7 @@ final class RecorderService: ObservableObject {
 
     /// Пересказ и задачи от модели. `nil` — модель выключена или промолчала.
     private func summarize(
-        _ transcript: String,
-        kind: TranscriptSummary.Kind
+        _ transcript: String
     ) async -> RecordingSummary? {
         guard settings.ollamaEnabled else { return nil }
         let chunks = TranscriptSummary.chunks(of: transcript)
@@ -337,7 +243,7 @@ final class RecorderService: ObservableObject {
 
         var parts: [String] = []
         for chunk in chunks {
-            if let answer = await ask(TranscriptSummary.prompt(for: chunk, kind: kind)) {
+            if let answer = await ask(TranscriptSummary.prompt(for: chunk)) {
                 parts.append(answer)
             }
         }
@@ -347,7 +253,7 @@ final class RecorderService: ObservableObject {
         // Сведение пересказов: пять отдельных — это не пересказ встречи,
         // а пять обрывков с повторяющимися задачами. Не вышло — отдаём
         // первый кусок: он всё-таки лучше пустоты.
-        guard let merged = await ask(TranscriptSummary.mergePrompt(for: parts, kind: kind)) else {
+        guard let merged = await ask(TranscriptSummary.mergePrompt(for: parts)) else {
             return TranscriptSummary.parse(first)
         }
         return TranscriptSummary.parse(merged) ?? TranscriptSummary.parse(first)

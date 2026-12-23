@@ -100,6 +100,9 @@ struct NotchMetrics: Equatable {
         )
         let teleprompter = TeleprompterPanel.height(notchHeight: notchHeight)
         let calendar = CalendarPanel.height(notchHeight: notchHeight)
+        let privacy = PrivacyPanel.height(notchHeight: notchHeight, usages: PrivacyKind.allCases.map {
+            PrivacyUsage(kind: $0, since: .distantPast, owners: [])
+        })
         let editor = EventEditorPanel.height(notchHeight: notchHeight)
         let caffeine = CaffeinePanel.height(notchHeight: notchHeight)
         let keyboardLock = KeyboardLockPanel.height(notchHeight: notchHeight)
@@ -121,6 +124,7 @@ struct NotchMetrics: Equatable {
             width: max(
                 panel.width,
                 ChipView.width(metrics: self),
+                PrivacyChipView.width(metrics: self),
                 VoiceChipView.width(metrics: self),
                 TimerChipView.width(metrics: self, showsHours: true),
                 ClipboardPanel.width(notchWidth: notchWidth),
@@ -137,7 +141,10 @@ struct NotchMetrics: Equatable {
                 LetterPreviewPanel.width(notchWidth: notchWidth),
                 WindowSwitcherPanel.width,
                 ringSize.width,
-                MeetingControlsView.width(actionCount: MeetingAction.allCases.count, metrics: self)
+                PrivacyPanel.width(metrics: self),
+                max(ActivityLayout.maxAskWidth,
+                    VoiceChipView.width(metrics: self), TimerChipView.width(metrics: self, showsHours: true),
+                    RecorderChipView.width(metrics: self, showsHours: true))
             ),
             // Плашка с подписью значка висит под панелью, а окно обрезает:
             // без запаса она пропала бы ровно там, где нужнее всего, —
@@ -145,7 +152,7 @@ struct NotchMetrics: Equatable {
             // оформления.
             height: max(
                 panel.height, clipboard, assistant, shelf,
-                teleprompter, caffeine, keyboardLock, water, notes, calendar, editor, feeds, letter, switcher,
+                teleprompter, caffeine, keyboardLock, water, notes, calendar, editor, feeds, letter, switcher, privacy,
                 notchHeight + ringSize.height
             ) + NotchHintLayout.reserved
         )

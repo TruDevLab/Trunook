@@ -348,10 +348,18 @@ extension SettingsView {
             Group {
                 if settings.aiProvider == .ollama { engineSection }
                 if settings.aiProvider == .ollama { catalogueSection }
-                agentCard
                 advancedSection
             }
             .disabled(!settings.ollamaEnabled)
+        }
+    }
+
+    var assistantActionsSection: some View {
+        Group {
+            if !settings.ollamaEnabled {
+                modelRequiredCard(t("Для работы помощника нужна модель ИИ."))
+            }
+            agentCard.disabled(!settings.ollamaEnabled)
         }
     }
 

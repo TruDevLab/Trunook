@@ -6,82 +6,9 @@ import SwiftUI
 /// Отдельный объект, а не `@State`: в этом тулчейне `@State` недоступен —
 /// он реализован макросом, а плагин SwiftUI-макросов поставляется с Xcode.
 final class SettingsSelection: ObservableObject {
-    enum Tab: String, CaseIterable, Identifiable {
-        // Порядок — тот, в каком приложение настраивают сверху вниз:
-        // общее, сам вырез, то, что он показывает (музыка, погода, календарь),
-        // главный экран, который собирает плитки из этого, затем модель и то,
-        // что на ней держится, — команды, голос, заметки, сводки, — и в конце
-        // инструменты и справка. Музыка и календарь стояли девятым и восьмым
-        // разделами, хотя это главное, ради чего вырез открывают.
-        //
-        // «Уведомления» — сразу за вырезом: всё, что всплывает под чёлкой,
-        // собрано в одном месте. Раньше плашки жили в «Вырезе», предупреждения
-        // о встречах — в «Календаре», перерывы — в «Инструментах», а звонок
-        // попал в «Календарь» просто потому, что рядом стояли встречи, —
-        // пользователь сразу сказал, что звонки к календарю отношения не имеют.
-        case general, notch, notifications, inNotch, calendar, home, model, commands, voice, notes, feeds, tools, info
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .general: return t("Основные")
-            case .notch: return t("Вырез")
-            case .notifications: return t("Уведомления")
-            case .home: return t("Главный экран")
-            case .commands: return t("Команды")
-            case .model: return t("ИИ")
-            case .voice: return t("Голос")
-            case .notes: return t("Заметки")
-            case .feeds: return t("Сводки")
-            case .calendar: return t("Календарь")
-            case .inNotch: return t("Музыка и погода")
-            case .tools: return t("Инструменты")
-            case .info: return t("Инфо")
-            }
-        }
-
-        var icon: String {
-            switch self {
-            case .general: return "gearshape.fill"
-            // Вырез своей формой: раздел про него самого.
-            case .notch: return "macbook.gen2"
-            case .notifications: return "bell.badge.fill"
-            case .home: return "square.grid.3x2.fill"
-            case .commands: return "square.grid.2x2.fill"
-            case .model: return "sparkles"
-            case .voice: return "waveform"
-            case .notes: return "list.bullet.rectangle"
-            case .feeds: return "newspaper.fill"
-            case .calendar: return "calendar"
-            case .inNotch: return "music.note"
-            // Ящик с инструментом — то, за чем тянутся рукой.
-            case .tools: return "wrench.and.screwdriver.fill"
-            case .info: return "info"
-            }
-        }
-
-        /// Цвет плитки значка — по нему раздел узнаётся боковым зрением
-        /// быстрее, чем по названию.
-        var tint: Color {
-            switch self {
-            case .general: return Palette.neutral
-            case .notch: return Palette.clipboard
-            case .notifications: return Palette.warning
-            case .home: return Palette.welcome
-            case .commands: return Palette.commands
-            case .model: return Palette.assistant
-            case .voice: return Palette.voice
-            case .notes: return Palette.notes
-            case .feeds: return Palette.feeds
-            case .calendar: return Palette.calendar
-            case .inNotch: return Palette.voice
-            case .tools: return Palette.shelf
-            case .info: return Palette.neutral
-            }
-        }
-    }
-
     @Published var tab: Tab = .general
+    @Published var search = ""
+    @Published var expandedGroups: Set<NavigationGroup> = [.app]
 
     /// Над какой командой сейчас держат перетаскиваемую. `nil` — ни над какой.
     ///
@@ -218,7 +145,7 @@ struct SettingsView: View {
             Divider()
             detail
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(SettingsStyle.accent)
         // Тот же фон, что в окне знакомства, и по той же причине: оба окна
         // рассказывают про вырез, а вырез чёрный и живёт на обоях. Ровная
@@ -239,65 +166,173 @@ struct SettingsView: View {
     /// стрелками не изображался вовсе: кнопки не образуют списка, между ними
     /// нечем ходить.
     var sidebar: some View {
-        List(SettingsSelection.Tab.allCases, selection: $selection.tab) { tab in
-            // `HStack` со своим зазором, а не `Label`: у того зазор системный
-            // и по настройке не растёт. На ста пятидесяти процентах плитка
-            // со значком выросла, зазор остался прежним, и название раздела
-            // упёрлось в значок — тот же промах, что и с самой плиткой,
-            // только на шаг дальше.
-            HStack(spacing: SettingsStyle.scaled(8)) {
-                // Значок в цветной плитке — тот же приём, что у Apple
-                // в «Системных настройках»: раздел узнаётся боковым зрением
-                // по цвету быстрее, чем по названию.
-                RoundedRectangle(cornerRadius: SettingsStyle.glyphRadius, style: .continuous)
-                    .fill(tab.tint)
-                    .frame(width: SettingsStyle.glyphSide, height: SettingsStyle.glyphSide)
-                    .overlay(
-                        Image(systemName: tab.icon)
-                            .font(.system(size: SettingsStyle.font(10), weight: .semibold))
-                            .foregroundStyle(.black.opacity(0.85))
-                    )
-                Text(tab.title)
-                    .font(.system(size: SettingsStyle.font(13)))
-            }
-            .tag(tab)
-        }
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)
-        .frame(width: Self.sidebarWidth)
-    }
-
-    /// Содержимое раздела.
-    ///
-    /// `Form` со сгруппированным стилем — то же, из чего собраны «Системные
-    /// настройки» начиная с Ventura. Он сам даёт карточке подложку, поля,
-    /// скругление и разделители между строками; раньше всё это рисовалось
-    /// здесь вручную и совпасть с системой не могло — только отставать от неё
-    /// на очередном обновлении.
-    @ViewBuilder
-    var detail: some View {
-        Form {
-            Group {
-                switch selection.tab {
-                case .general: generalSection
-                case .notch: notchSection
-                case .notifications: notificationsSection
-                case .home: homeSection
-                case .model: modelSection
-                case .commands: commandsSection
-                case .voice: voiceSection
-                case .notes: notesSection
-                case .feeds: feedsSection
-                case .calendar: calendarSection
-                case .inNotch: inNotchSection
-                case .tools: toolsSection
-                case .info: infoSection
+        let groups = NavigationGroup.allCases.map { ($0, selection.matchingTabs(in: $0)) }
+        let hasResults = groups.contains { !$0.1.isEmpty }
+        return VStack(spacing: 0) {
+            searchField
+                .padding(.horizontal, SettingsStyle.scaled(12))
+                .padding(.top, SettingsStyle.scaled(12))
+                .padding(.bottom, SettingsStyle.scaled(8))
+            ScrollViewReader { reader in
+                List(selection: $selection.tab) {
+                    ForEach(groups.filter { !$0.1.isEmpty }, id: \.0) { group, tabs in
+                        Section(isExpanded: groupExpansion(group)) {
+                            ForEach(tabs) { tab in
+                                sidebarRow(tab)
+                                    .tag(tab)
+                                    .id(tab)
+                            }
+                        } header: {
+                            HStack(spacing: SettingsStyle.gap) {
+                                Image(systemName: group.icon)
+                                    .accessibilityHidden(true)
+                                Text(group.title)
+                            }
+                            .font(.system(size: SettingsStyle.font(12), weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.86))
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
+                .overlay {
+                    if !hasResults {
+                        Text(t("Нет результатов"))
+                            .font(.system(size: SettingsStyle.font(12)))
+                            .foregroundStyle(SettingsStyle.secondary)
+                            .padding()
+                    }
+                }
+                .onAppear { reader.scrollTo(selection.tab) }
+                .onChange(of: selection.tab) { _, tab in
+                    selection.expandedGroups.insert(tab.group)
+                    reader.scrollTo(tab)
                 }
             }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: Self.sidebarWidth)
+    }
+
+    private func groupExpansion(_ group: NavigationGroup) -> Binding<Bool> {
+        Binding(
+            get: { !selection.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selection.expandedGroups.contains(group) },
+            set: { expanded in
+                guard selection.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                if expanded { selection.expandedGroups.insert(group) }
+                else { selection.expandedGroups.remove(group) }
+            }
+        )
+    }
+
+    private var searchField: some View {
+        HStack(spacing: SettingsStyle.gap) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(SettingsStyle.secondary)
+                .accessibilityHidden(true)
+            TextField(t("Поиск настроек"), text: $selection.search)
+                .textFieldStyle(.plain)
+                .accessibilityLabel(t("Поиск настроек"))
+                .onSubmit {
+                    if let first = NavigationGroup.allCases.lazy.compactMap({ selection.matchingTabs(in: $0).first }).first {
+                        selection.tab = first
+                        selection.expandedGroups.insert(first.group)
+                    }
+                }
+            if !selection.search.isEmpty {
+                Button { selection.search = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(SettingsStyle.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t("Очистить поиск"))
+            }
+        }
+        .font(.system(size: SettingsStyle.font(12)))
+        .padding(.horizontal, SettingsStyle.scaled(9))
+        .padding(.vertical, SettingsStyle.scaled(7))
+        .background(RoundedRectangle(cornerRadius: SettingsStyle.scaled(7)).fill(Color(nsColor: .controlBackgroundColor).opacity(0.65)))
+    }
+
+    private func sidebarRow(_ tab: SettingsSelection.Tab) -> some View {
+        HStack(spacing: SettingsStyle.gap) {
+            RoundedRectangle(cornerRadius: SettingsStyle.glyphRadius, style: .continuous)
+                .fill(tab.tint)
+                .frame(width: SettingsStyle.glyphSide, height: SettingsStyle.glyphSide)
+                .overlay(
+                    Image(systemName: tab.icon)
+                        .font(.system(size: SettingsStyle.font(10), weight: .semibold))
+                        .foregroundStyle(.black.opacity(0.85))
+                )
+                .accessibilityHidden(true)
+            Text(tab.title)
+                .font(.system(size: SettingsStyle.font(13)))
+                .lineLimit(1)
+                .help(tab.title)
+        }
+    }
+
+    var detail: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(selection.tab.group.title)
+                    .font(.system(size: SettingsStyle.font(11), weight: .medium))
+                    .foregroundStyle(SettingsStyle.secondary)
+                Text(selection.tab.title)
+                    .font(.system(size: SettingsStyle.font(22), weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .padding(.horizontal, SettingsStyle.scaled(20))
+            .padding(.top, SettingsStyle.scaled(16))
+            .padding(.bottom, SettingsStyle.scaled(8))
+            Form {
+                switch selection.tab {
+                case .general: generalSection
+                case .notch: notchSection
+                case .home: homeSection
+                case .hotkeys: hotKeysCard
+                case .permissions: permissionsCard
+                case .info: infoSection
+                case .notifications: plashkiCard
+                case .systemEvents: systemEventsCard
+                case .privacy: privacyCard
+                case .meetingNotices:
+                    meetingsCard
+                    callsCard
+                case .externalNotices:
+                    questionsCard
+                    questionsTryCard
+                case .calendar: calendarSection
+                case .music: musicCard
+                case .weather: weatherSection
+                case .notes: notesSection
+                case .record: recordCard
+                case .feeds: feedsSection
+                case .sites: sitesSettingsSection
+                case .model: modelSection
+                case .assistantActions: assistantActionsSection
+                case .agents: agentIntegrationsCard
+                case .commands: commandsSection
+                case .voice: voiceSection
+                case .windows:
+                    windowSnapCard
+                    windowSwitcherCard
+                case .clipboard: clipboardSection
+                case .shelf: shelfSection
+                case .timer:
+                    timerSection
+                    countdownSettingsCard
+                case .breaks: breaksCard
+                case .caffeine: caffeineCard
+                case .monitor: monitorSection
+                case .teleprompter: teleprompterSection
+                }
+            }
+            .id(selection.tab)
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Запись и расшифровка
@@ -327,7 +362,7 @@ struct SettingsView: View {
                 Text(text)
                     .foregroundStyle(SettingsStyle.secondary)
                 Spacer()
-                Button(t("Открыть «ИИ»")) { selection.tab = .model }
+                Button(tf("Открыть «%@»", SettingsSelection.Tab.model.title)) { selection.select(.model) }
             }
         }
     }
@@ -376,19 +411,21 @@ struct SettingsView: View {
                     Color(nsColor: .controlBackgroundColor).opacity(0.72)
                 )
         } header: {
-            HStack(spacing: 6) {
-                Group {
-                    if let provider {
-                        ProviderIcon(provider: provider, size: SettingsStyle.font(13))
-                    } else {
-                        Image(systemName: icon ?? "circle")
-                            .font(.system(size: SettingsStyle.font(11), weight: .semibold))
+            if title != selection.tab.title {
+                HStack(spacing: 6) {
+                    Group {
+                        if let provider {
+                            ProviderIcon(provider: provider, size: SettingsStyle.font(13))
+                        } else {
+                            Image(systemName: icon ?? "circle")
+                                .font(.system(size: SettingsStyle.font(11), weight: .semibold))
+                        }
                     }
+                    .foregroundStyle(SettingsStyle.tertiary)
+                    Text(title)
+                        .font(.system(size: SettingsStyle.font(12), weight: .semibold))
+                        .foregroundStyle(SettingsStyle.secondary)
                 }
-                .foregroundStyle(SettingsStyle.tertiary)
-                Text(title)
-                    .font(.system(size: SettingsStyle.font(12), weight: .semibold))
-                    .foregroundStyle(SettingsStyle.secondary)
             }
         }
     }

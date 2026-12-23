@@ -242,10 +242,4 @@ extension SettingsView {
         }
     }
 
-    var inNotchSection: some View {
-        Group {
-            musicCard
-            weatherSection
-        }
-    }
 }

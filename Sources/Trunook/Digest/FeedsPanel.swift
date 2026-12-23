@@ -379,6 +379,7 @@ struct FeedChipView: View {
     let chip: FeedChip
     let metrics: NotchMetrics
     let onOpen: () -> Void
+    var onOpenPrivacy: (() -> Void)?
 
     private static let sideMargin: CGFloat = 34
     private static let symbolSize: CGFloat = 11
@@ -392,21 +393,15 @@ struct FeedChipView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        CompactChip(metrics: metrics, sideWidth: Self.sideWidth(), onOpen: onOpen, onOpenPrivacy: onOpenPrivacy) {
             Image(systemName: chip.digest ? "newspaper.fill" : "binoculars.fill")
                 .font(.system(size: Self.symbolSize, weight: .semibold))
                 .foregroundStyle(Palette.feeds)
-                .frame(width: Self.sideWidth())
-            Spacer(minLength: 0)
-                .frame(width: metrics.notchWidth)
+        } trailing: {
             Circle()
                 .fill(Palette.feeds)
                 .frame(width: 6, height: 6)
-                .frame(width: Self.sideWidth())
         }
-        .frame(width: Self.width(metrics: metrics), height: metrics.notchHeight)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
         .notchHint(chip.digest ? t("Новая сводка") : t("Сайт изменился"), bubble: t("Открыть"))
     }
 }

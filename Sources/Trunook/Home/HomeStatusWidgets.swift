@@ -266,7 +266,7 @@ struct CaffeineWidget: View {
     }
 
     private func state(at date: Date) -> String {
-        wake.isOn ? CaffeineChipView.label(endsAt: wake.endsAt, now: date) : t("Выкл.")
+        wake.isOn ? CaffeineChipView.label(endsAt: wake.endsAt, now: date, automatic: wake.isAutomatic) : t("Выкл.")
     }
 
     private func toggle() {

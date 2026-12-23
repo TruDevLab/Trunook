@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import AppKit
 import SwiftUI
 import TrunookXPC
 
@@ -35,8 +36,11 @@ final class MusicClient: NSObject, ObservableObject, TrunookHelperClientProtocol
     private var appliedRequest: UInt64 = 0
 
     private var connection: NSXPCConnection?
+    private let qobuz = QobuzNowPlaying()
+    private var usesQobuzFallback = false
     private var pollTimer: PowerAwareTimer?
     private var burstTimers: [Timer] = []
+    private var qobuzObservations: [NSObjectProtocol] = []
 
     private let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
@@ -44,19 +48,60 @@ final class MusicClient: NSObject, ObservableObject, TrunookHelperClientProtocol
         return decoder
     }()
 
+    func debugQobuz() {
+        qobuz.fetch(debug: true) { [weak self] track in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let track {
+                    DebugLog.write("Qobuz: трек найден, играет=\(track.isPlaying), позиция=\(track.elapsed ?? -1), длительность=\(track.duration ?? -1), обложка=\(track.artwork != nil)")
+                } else {
+                    DebugLog.write("Qobuz: текущий трек не прочитан")
+                }
+                DebugLog.write("Qobuz: выбранный источник — \(self.nowPlaying?.bundleIdentifier ?? "нет"), локальный=\(self.usesQobuzFallback)")
+            }
+        }
+        proxy()?.fetchNowPlaying { [weak self] data in
+            guard let self else { return }
+            let system = data.flatMap { try? self.decoder.decode(NowPlaying.self, from: $0) }
+            DebugLog.write("Qobuz: MediaRemote — \(system?.bundleIdentifier ?? "нет"), играет=\(system?.isPlaying == true), трек=\(system?.title != nil)")
+        }
+    }
+
     func start() {
         connect()
         refresh()
+        schedulePolling()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            qobuzObservations.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                guard let self, let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      app.bundleIdentifier == QobuzNowPlaying.bundleID else { return }
+                if name == NSWorkspace.didTerminateApplicationNotification { self.qobuz.stop() }
+                self.schedulePolling()
+                self.refresh()
+            })
+        }
+    }
+
+    private func schedulePolling() {
         // Уведомления MediaRemote приходят не про всё — например, движение
         // ползунка внутри трека молчит. Подстраховываемся редким опросом.
         // В энергосбережении — раз в полминуты: уведомления MediaRemote
         // приходят и так, опрос лишь подстраховка (`ENERGY.md`, Р3).
-        pollTimer = PowerAwareTimer(every: 5, whenSaving: 30) { [weak self] in
+        // Qobuz не присылает системные уведомления даже при смене песни,
+        // поэтому пока он запущен, оставляем пятисекундный опрос и на батарее.
+        pollTimer?.invalidate()
+        let savingInterval: TimeInterval = QobuzNowPlaying.runningApp == nil ? 30 : 5
+        pollTimer = PowerAwareTimer(every: 5, whenSaving: savingInterval) { [weak self] in
             self?.refresh()
         }
     }
 
     func stop() {
+        if !qobuzObservations.isEmpty {
+            qobuzObservations.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+            qobuzObservations.removeAll()
+        }
         pollTimer?.invalidate()
         pollTimer = nil
         burstTimers.forEach { $0.invalidate() }
@@ -64,6 +109,9 @@ final class MusicClient: NSObject, ObservableObject, TrunookHelperClientProtocol
         proxy()?.stopObserving()
         connection?.invalidate()
         connection = nil
+        qobuz.stop()
+        issuedRequests += 1
+        appliedRequest = issuedRequests
     }
 
     private func connect() {
@@ -103,6 +151,13 @@ final class MusicClient: NSObject, ObservableObject, TrunookHelperClientProtocol
     }
 
     func send(_ command: MediaCommand) {
+        if usesQobuzFallback {
+            qobuz.send(command) { [weak self] ok in
+                if !ok { DebugLog.write("музыка: Qobuz не принял команду \(command.rawValue)") }
+                DispatchQueue.main.async { self?.refreshBurst() }
+            }
+            return
+        }
         proxy()?.send(command: command.rawValue) { [weak self] ok in
             guard ok else { return }
             DispatchQueue.main.async { self?.refreshBurst() }
@@ -113,13 +168,14 @@ final class MusicClient: NSObject, ObservableObject, TrunookHelperClientProtocol
     /// минус. Позиция считается на сейчас (`NowPlaying.position`), а не берётся
     /// из последнего опроса: между опросами трек ушёл вперёд.
     func skip(by delta: Double) {
-        guard let track = nowPlaying, let position = track.position() else { return }
+        guard let track = nowPlaying, track.seekSupported != false, let position = track.position() else { return }
         var target = max(0, position + delta)
         if let duration = track.duration { target = min(target, max(0, duration - 1)) }
         seek(to: target)
     }
 
     func seek(to seconds: Double) {
+        guard !usesQobuzFallback, nowPlaying?.seekSupported != false else { return }
         proxy()?.setElapsed(seconds) { [weak self] _ in
             DispatchQueue.main.async { self?.refreshBurst() }
         }
@@ -178,39 +234,60 @@ final class MusicClient: NSObject, ObservableObject, TrunookHelperClientProtocol
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             guard sequence >= self.appliedRequest else { return }
-            self.appliedRequest = sequence
-            guard self.isFresh(snapshot) else { return }
-            guard self.accept(snapshot) else { return }
-
-            let previous = self.nowPlaying
-            let isNewTrack = !Self.isSameTrack(snapshot, previous)
-
-            var merged = snapshot
-            if !isNewTrack, let previous {
-                Self.carryOver(from: previous, into: &merged)
+            // Системный играющий трек всегда в приоритете. Пока он на паузе
+            // или вовсе отсутствует, проверяем Qobuz, который не публикует
+            // свою очередь в MediaRemote.
+            if snapshot?.isPlaying != true, snapshot?.bundleIdentifier != QobuzNowPlaying.bundleID,
+               QobuzNowPlaying.runningApp != nil {
+                self.qobuz.fetch { [weak self] localTrack in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        let useLocal = localTrack != nil && (snapshot == nil || snapshot?.isEmpty == true
+                            || localTrack?.isPlaying == true || self.usesQobuzFallback)
+                        self.applySnapshot(useLocal ? localTrack : snapshot, sequence: sequence, qobuzFallback: useLocal)
+                    }
+                }
+            } else {
+                self.applySnapshot(snapshot, sequence: sequence, qobuzFallback: false)
             }
-
-            // Сравнение перед записью: `@Published` шлёт изменение и при том же
-            // значении, а опрос раз в пять секунд почти всегда приносит то же
-            // самое — и каждый раз пересобирал вырез на всех экранах
-            // (`ENERGY.md`, О4).
-            if merged != previous { self.nowPlaying = merged }
-            let status = merged == nil ? "ничего не играет" : "подключён"
-            if status != self.status { self.status = status }
-            self.updateTint(for: merged, isNewTrack: isNewTrack)
-
-            if let merged, isNewTrack, self.hasLoadedOnce, !merged.isEmpty {
-                DebugLog.write(
-                    "музыка: «\(previous?.title ?? "—")» / \(previous?.artist ?? "—")"
-                    + " → «\(merged.title ?? "?")» / \(merged.artist ?? "—")"
-                )
-                self.onTrackChanged?(merged)
-            } else if !isNewTrack, previous?.artist != merged?.artist {
-                DebugLog.write("музыка: исполнитель уточнён "
-                               + "\(previous?.artist ?? "—") → \(merged?.artist ?? "—")")
-            }
-            self.hasLoadedOnce = true
         }
+    }
+
+    private func applySnapshot(_ snapshot: NowPlaying?, sequence: UInt64, qobuzFallback: Bool) {
+        guard sequence >= appliedRequest, connection != nil else { return }
+        appliedRequest = sequence
+        guard usesQobuzFallback != qobuzFallback || isFresh(snapshot) else { return }
+        guard self.accept(snapshot) else { return }
+
+        let previous = self.nowPlaying
+        let isNewTrack = !Self.isSameTrack(snapshot, previous) || usesQobuzFallback != qobuzFallback
+        self.usesQobuzFallback = qobuzFallback
+
+        var merged = snapshot
+        if !isNewTrack, let previous {
+            Self.carryOver(from: previous, into: &merged)
+        }
+
+        // Сравнение перед записью: `@Published` шлёт изменение и при том же
+        // значении, а опрос раз в пять секунд почти всегда приносит то же
+        // самое — и каждый раз пересобирал вырез на всех экранах
+        // (`ENERGY.md`, О4).
+        if merged != previous { self.nowPlaying = merged }
+        let status = merged == nil ? "ничего не играет" : "подключён"
+        if status != self.status { self.status = status }
+        self.updateTint(for: merged, isNewTrack: isNewTrack)
+
+        if let merged, isNewTrack, self.hasLoadedOnce, !merged.isEmpty {
+            DebugLog.write(
+                "музыка: «\(previous?.title ?? "—")» / \(previous?.artist ?? "—")"
+                + " → «\(merged.title ?? "?")» / \(merged.artist ?? "—")"
+            )
+            self.onTrackChanged?(merged)
+        } else if !isNewTrack, previous?.artist != merged?.artist {
+            DebugLog.write("музыка: исполнитель уточнён "
+                           + "\(previous?.artist ?? "—") → \(merged?.artist ?? "—")")
+        }
+        self.hasLoadedOnce = true
     }
 
     /// Отсеивает пустые ответы, приходящие в момент смены трека.
@@ -254,6 +331,7 @@ final class MusicClient: NSObject, ObservableObject, TrunookHelperClientProtocol
     /// он единственный различает одноимённые треки подряд.
     private static func isSameTrack(_ lhs: NowPlaying?, _ rhs: NowPlaying?) -> Bool {
         guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+        if let left = lhs.bundleIdentifier, let right = rhs.bundleIdentifier, left != right { return false }
         if let left = lhs.trackID, let right = rhs.trackID {
             return left == right
         }
@@ -278,6 +356,9 @@ final class MusicClient: NSObject, ObservableObject, TrunookHelperClientProtocol
     /// может прийти позже, но содержать более раннее состояние. У сведений
     /// есть собственная отметка, и она надёжнее любых наших догадок.
     private func isFresh(_ snapshot: NowPlaying?) -> Bool {
+        if let incoming = snapshot?.bundleIdentifier, let current = nowPlaying?.bundleIdentifier, incoming != current {
+            return true
+        }
         guard let incoming = snapshot?.timestamp,
               let current = nowPlaying?.timestamp
         else { return true }

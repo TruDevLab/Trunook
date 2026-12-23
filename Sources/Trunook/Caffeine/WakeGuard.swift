@@ -15,6 +15,10 @@ import IOKit.pwr_mgt
 final class WakeGuard: ObservableObject {
     /// Держим ли экран прямо сейчас.
     @Published private(set) var isOn = false
+    /// Чашка включена автоматически, без выбранного пользователем срока.
+    @Published private(set) var isAutomatic = false
+    private var automaticRequested = false
+    private var automaticSuppressed = false
 
     /// До какого момента держим. `nil` — без ограничения либо выключено.
     ///
@@ -32,15 +36,16 @@ final class WakeGuard: ObservableObject {
     @Published private(set) var activeLimitMinutes = 0
 
     /// Срок на шкале выбора. Не настройка: шкала каждый раз встаёт на
-    /// полчаса (`defaultMinutes`) — так попросил пользователь; прошлый выбор
+    /// четверть часа (`defaultMinutes`) — так попросил пользователь; прошлый выбор
     /// под прошлое дело не годится для следующего.
     @Published var draftMinutes = WakeGuard.defaultMinutes
 
     /// Сон по закрытой крышке выключен нами (`LidSleep`) на это включение.
     @Published private(set) var holdsLid = false
 
-    /// Срок по умолчанию — полчаса.
-    static let defaultMinutes = 30
+    /// Срок по умолчанию — четверть часа. Было полчаса; пользователь попросил
+    /// короче: чаще всего чашку зовут на короткое дело.
+    static let defaultMinutes = 15
 
     /// Срок вышел, и удержание снялось само. Отдельно от обычного выключения:
     /// человек этого не нажимал, и не сказать ему значит оставить его гадать,
@@ -63,10 +68,10 @@ final class WakeGuard: ObservableObject {
         self.settings = settings
     }
 
-    /// Срок, если его не выбрали: полчаса.
+    /// Срок, если его не выбрали: четверть часа.
     var limitMinutes: Int { Self.defaultMinutes }
 
-    /// Шкала — снова на полчаса. Зовут при открытии панели у погасшей чашки.
+    /// Шкала — снова на четверть часа. Зовут при открытии панели у погасшей чашки.
     func resetDraft() { draftMinutes = Self.defaultMinutes }
 
     /// Имя, которое показывают `pmset -g assertions` и Мониторинг системы
@@ -96,6 +101,10 @@ final class WakeGuard: ObservableObject {
             enable(minutes: minutes)
             return
         }
+        if isAutomatic {
+            isAutomatic = false
+            if settings.caffeineLidClosed { holdLid() }
+        }
         scheduleLimit(minutes: minutes)
         DebugLog.write("бодрость: срок переставлен"
                        + (minutes > 0 ? " на \(minutes) мин" : " на без ограничения"))
@@ -104,6 +113,10 @@ final class WakeGuard: ObservableObject {
     /// - Parameter minutes: срок этого включения. `nil` — взять из настроек.
     func enable(minutes: Int? = nil) {
         guard !isOn else { return }
+        activate(minutes: minutes ?? limitMinutes, automatic: false)
+    }
+
+    private func activate(minutes: Int, automatic: Bool) {
         var identifier = IOPMAssertionID(0)
         let status = IOPMAssertionCreateWithName(
             kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
@@ -118,12 +131,24 @@ final class WakeGuard: ObservableObject {
             return
         }
         assertion = identifier
+        isAutomatic = automatic
         isOn = true
-        if settings.caffeineLidClosed { holdLid() }
-        let limit = minutes ?? limitMinutes
-        scheduleLimit(minutes: limit)
+        if !automatic && settings.caffeineLidClosed { holdLid() }
+        scheduleLimit(minutes: minutes)
         DebugLog.write("бодрость: экран удерживается"
-                       + (limit > 0 ? ", срок \(limit) мин" : ", без ограничения"))
+                       + (automatic ? ", на время работы ИИ" : (minutes > 0 ? ", срок \(minutes) мин" : ", без ограничения")))
+    }
+
+    /// Автоматика не меняет ручной срок и не включает удержание закрытой крышки.
+    /// Ручное выключение подавляет автоматический запуск до следующей работы.
+    func setAutomaticWork(_ working: Bool) {
+        automaticRequested = working
+        if !working {
+            automaticSuppressed = false
+            if isAutomatic { turnOff() }
+            return
+        }
+        if !isOn && !automaticSuppressed { activate(minutes: 0, automatic: true) }
     }
 
     /// Заводит будильник на снятие удержания.
@@ -149,18 +174,24 @@ final class WakeGuard: ObservableObject {
     func debugExpireNow() { expire() }
 
     private func expire() {
-        guard isOn else { return }
-        release()
-        releaseLid()
-        isOn = false
-        limitTimer = nil
-        endsAt = nil
-        activeLimitMinutes = 0
-        DebugLog.write("бодрость: срок вышел, экран отпущен")
-        onExpired?()
+        guard isOn && !isAutomatic else { return }
+        if automaticRequested && !automaticSuppressed {
+            releaseLid()
+            scheduleLimit(minutes: 0)
+            isAutomatic = true
+            DebugLog.write("бодрость: ручной срок вышел, ИИ ещё работает")
+        } else {
+            turnOff()
+            onExpired?()
+        }
     }
 
     func disable() {
+        automaticSuppressed = automaticRequested
+        turnOff()
+    }
+
+    private func turnOff() {
         guard isOn else { return }
         limitTimer?.invalidate()
         limitTimer = nil
@@ -168,6 +199,7 @@ final class WakeGuard: ObservableObject {
         activeLimitMinutes = 0
         release()
         releaseLid()
+        isAutomatic = false
         isOn = false
         DebugLog.write("бодрость: экран отпущен")
     }
@@ -177,7 +209,7 @@ final class WakeGuard: ObservableObject {
     /// Переключатель «С закрытой крышкой». У горящей чашки действует сразу.
     func setLidClosed(_ on: Bool) {
         settings.caffeineLidClosed = on
-        guard isOn else { return }
+        guard isOn && !isAutomatic else { return }
         if on { holdLid() } else { releaseLid() }
     }
 
@@ -189,7 +221,7 @@ final class WakeGuard: ObservableObject {
         LidSleep.set(true) { [weak self] ok in
             guard let self else { return }
             // Пока спрашивали пароль, чашку могли погасить — тогда вернуть.
-            guard self.isOn else {
+            guard self.isOn && !self.isAutomatic else {
                 if ok { LidSleep.set(false) { _ in } }
                 return
             }

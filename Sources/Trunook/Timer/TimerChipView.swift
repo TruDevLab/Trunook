@@ -29,6 +29,7 @@ struct TimerChipView: View {
     /// что видно от таймера в свёрнутом вырезе, и добираться от неё
     /// до панели через меню функций было бы обходом на пустом месте.
     let onOpen: () -> Void
+    var onOpenPrivacy: (() -> Void)?
 
     static let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
     private static let symbolSize: CGFloat = 11
@@ -59,49 +60,28 @@ struct TimerChipView: View {
         // отставало бы от смены на полсекунды — было бы видно, что счёт
         // запаздывает.
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-            HStack(spacing: 0) {
-                side {
-                    Image(systemName: timer.mode == .timer ? "timer" : "stopwatch")
-                        .font(.system(size: Self.symbolSize, weight: .semibold))
-                        .foregroundStyle(Palette.timer)
-                        .symbolSwap(timer.mode == .timer)
-                }
-
-                // Зазор ровно по ширине аппаратного выреза.
-                Spacer(minLength: 0)
-                    .frame(width: metrics.notchWidth)
-
-                side {
-                    Text(TimerService.clock(
-                        timer.mode == .timer ? timer.remaining : timer.elapsed
-                    ))
-                    .font(Font(Self.font))
-                    // Моноширинные цифры: пропорциональные дёргали бы строку
-                    // на каждой смене секунды.
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .fixedSize()
-                }
+            CompactChip(metrics: metrics, sideWidth: Self.sideWidth(showsHours: showsHours), onOpen: onOpen, onOpenPrivacy: onOpenPrivacy) {
+                Image(systemName: timer.mode == .timer ? "timer" : "stopwatch")
+                    .font(.system(size: Self.symbolSize, weight: .semibold))
+                    .foregroundStyle(Palette.timer)
+                    .symbolSwap(timer.mode == .timer)
+            } trailing: {
+                Text(TimerService.clock(
+                    timer.mode == .timer ? timer.remaining : timer.elapsed
+                ))
+                .font(Font(Self.font))
+                // Моноширинные цифры: пропорциональные дёргали бы строку
+                // на каждой смене секунды.
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
             }
-            .frame(width: Self.width(metrics: metrics, showsHours: showsHours),
-                   height: metrics.notchHeight)
-            // Нажимается вся полоса, а не только буквы: в середине её
-            // закрывает сама чёлка, и мимо значка с цифрами попасть некуда.
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
         }
     }
 
     private var showsHours: Bool {
         (timer.mode == .timer ? timer.remaining : timer.elapsed) >= 3600
-    }
-
-    /// Содержимое центрируется в своей полосе — так запас распределяется
-    /// поровну между кромкой острова и краем выреза.
-    private func side<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .frame(width: Self.sideWidth(showsHours: showsHours))
     }
 }
 

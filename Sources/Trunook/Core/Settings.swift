@@ -930,6 +930,16 @@ final class Settings: ObservableObject {
         set { store(newValue, "caffeineEnabled") }
     }
 
+    var autoCaffeineForAI: Bool {
+        get { flag("autoCaffeineForAI", default: true) }
+        set { store(newValue, "autoCaffeineForAI") }
+    }
+
+    var agentWorkNotices: Bool {
+        get { flag("agentWorkNotices", default: true) }
+        set { store(newValue, "agentWorkNotices") }
+    }
+
     /// Через сколько минут удержание экрана снимается само. Ноль —
     /// не снимается вовсе.
     ///
@@ -1474,11 +1484,31 @@ final class Settings: ObservableObject {
         }
     }
 
-    // MARK: - Встречи
+    // MARK: - Индикаторы конфиденциальности
 
-    var meetingControlsEnabled: Bool {
-        get { flag("meetingControlsEnabled", default: true) }
-        set { store(newValue, "meetingControlsEnabled") }
+    var privacyIndicatorsEnabled: Bool {
+        get { flag("privacyIndicatorsEnabled", default: true) }
+        set { store(newValue, "privacyIndicatorsEnabled") }
+    }
+
+    var audioRouteNotices: Bool {
+        get { flag("audioRouteNotices", default: true) }
+        set { store(newValue, "audioRouteNotices") }
+    }
+
+    var bluetoothBatteryNotices: Bool {
+        get { flag("bluetoothBatteryNotices", default: true) }
+        set { store(newValue, "bluetoothBatteryNotices") }
+    }
+
+    var vpnDisconnectNotices: Bool {
+        get { flag("vpnDisconnectNotices", default: true) }
+        set { store(newValue, "vpnDisconnectNotices") }
+    }
+
+    var externalDiskNotices: Bool {
+        get { flag("externalDiskNotices", default: true) }
+        set { store(newValue, "externalDiskNotices") }
     }
 
     // MARK: - Календарь

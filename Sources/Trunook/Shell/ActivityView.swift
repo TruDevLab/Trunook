@@ -150,8 +150,8 @@ struct ActivityView: View {
     let onJoin: (URL) -> Void
     /// Поставить скачанное обновление и перезапуститься.
     let onInstallUpdate: () -> Void
-    /// Убрать плашку крестиком. Есть только у тех, что не уходят сами.
-    let onDismiss: () -> Void
+    /// Убрать именно эту плашку через действие универсального доступа.
+    let onDismiss: (Activity) -> Void
     /// Ответ на плашку, которая его ждёт: `true` — главное действие,
     /// `false` — второе. Один путь на перерыв, предложение модели,
     /// напоминание, таймер, звонок и присланный вопрос: разбирает случай
@@ -196,10 +196,7 @@ struct ActivityView: View {
     /// отмеряется ширина плашки, и разойдясь с рисунком, оно обрезало бы
     /// последнюю кнопку.
     static func sideButtonCount(_ kind: Activity.Kind, notesEnabled: Bool) -> CGFloat {
-        var count: CGFloat = 0
-        if isDismissable(kind) { count += 1 }
-        if notesEntry(for: kind, notesEnabled: notesEnabled) != nil { count += 1 }
-        return count
+        notesEntry(for: kind, notesEnabled: notesEnabled) == nil ? 0 : 1
     }
 
     /// Запись, которую с этой плашки можно отложить в заметки.
@@ -216,15 +213,7 @@ struct ActivityView: View {
     ///
     /// Считается от самой кнопки: выписанное числом, оно разошлось бы с ней
     /// при первой же правке размера — а разойдясь, обрезало бы кнопку.
-    static let sideButtonWidth: CGFloat = NotchPanelButton.size + 2
-
-    /// У каких плашек есть крестик. Он нужен там, где плашка не уходит сама.
-    static func isDismissable(_ kind: Activity.Kind) -> Bool {
-        switch kind {
-        case .shelf, .countdownReached: return true
-        default: return false
-        }
-    }
+    static var sideButtonWidth: CGFloat { NotchPanelButton.size + ActivityLayout.spacing }
 
     /// Что делает кнопка-капсула, если она в плашке есть.
     ///
@@ -254,11 +243,15 @@ struct ActivityView: View {
     }
 
     var body: some View {
-        if let offer = Self.writingOffer(for: activity.kind) {
-            writingHelp(offer)
-        } else {
-            row
+        Group {
+            if let offer = Self.writingOffer(for: activity.kind) {
+                writingHelp(offer)
+            } else {
+                row
+            }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: Text(t("Закрыть"))) { onDismiss(activity) }
     }
 
     /// Помощь при письме — в два ряда: сверху выделенный текст бегущей
@@ -299,10 +292,8 @@ struct ActivityView: View {
 
     private var row: some View {
         HStack(spacing: ActivityLayout.spacing) {
-            // Нажатие живёт здесь, а не снаружи всей плашки: крестик обязан
-            // быть отдельной кнопкой, а кнопка, вложенная в кнопку, нажатий
-            // не получает — крестик открывал полку вместо того, чтобы её
-            // убрать.
+            // Действия находятся рядом с телом плашки, чтобы нажатие по
+            // отдельной кнопке не вызывало открытие самой плашки.
             if activity.isInteractive {
                 Button(action: onOpen) { content }
                     .buttonStyle(PressableStyle())
@@ -338,15 +329,6 @@ struct ActivityView: View {
                     .notchCascade(3, shown: revealed, scale: 0.6, lift: 0, pop: true)
             }
 
-
-            if Self.isDismissable(activity.kind) {
-                sideButton(
-                    symbol: "xmark",
-                    hint: t("Закрыть"),
-                    tint: .white.opacity(NotchStyle.secondaryOpacity),
-                    action: onDismiss
-                )
-            }
         }
         .padding(.leading, ActivityLayout.leadingPadding)
         // У ждущей плашки справа кнопки ростом со значок слева — и поле
@@ -366,6 +348,20 @@ struct ActivityView: View {
     /// совпадать, а это ровно тот уговор, который однажды нарушают.
     static func answer(for kind: Activity.Kind) -> ActivityAnswer? {
         switch kind {
+        case let .systemNotice(notice):
+            switch notice {
+            case .audio:
+                return ActivityAnswer(yes: .init(symbol: "gearshape", hint: t("Настройки звука")), no: nil)
+            case .bluetooth:
+                return ActivityAnswer(yes: .init(symbol: "gearshape", hint: t("Настройки Bluetooth")), no: nil)
+            case .vpn:
+                return ActivityAnswer(yes: .init(symbol: "gearshape", hint: t("Настройки сети")), no: nil)
+            case let .agent(notice):
+                return notice.canOpen ? ActivityAnswer(yes: .init(symbol: "arrow.up.forward.app", hint: t("Открыть приложение")), no: nil) : nil
+            case .disk:
+                return ActivityAnswer(yes: .init(symbol: "folder", hint: t("Открыть в Finder")),
+                                      no: .init(symbol: "eject", hint: t("Извлечь")))
+            }
         case .breakReminder:
             return ActivityAnswer(
                 yes: .init(symbol: "checkmark", hint: t("Готово"), isPositive: true),
@@ -612,6 +608,8 @@ struct ActivityView: View {
             iconTile("bolt.slash.fill")
         case .lowBattery:
             iconTile("battery.25")
+        case let .systemNotice(notice):
+            iconTile(notice.symbol)
         case .update:
             iconTile("arrow.down.circle.fill")
         case .digestReady:
@@ -671,6 +669,8 @@ struct ActivityView: View {
             return t("Работа от батареи")
         case .lowBattery:
             return t("Низкий заряд")
+        case let .systemNotice(notice):
+            return notice.text
         case let .update(version):
             return tf("Вышла новая версия %@", version)
         case let .digestReady(entries):
@@ -733,6 +733,9 @@ struct ActivityView: View {
              let .powerDisconnected(percentage),
              let .lowBattery(percentage):
             return "\(percentage)%"
+        case let .systemNotice(notice):
+            if case let .bluetooth(_, percentage) = notice { return "\(percentage)%" }
+            return nil
         case .update:
             return t("Обновить")
         case .digestReady:
@@ -783,6 +786,13 @@ struct ActivityView: View {
         case let .meeting(item, _): return item.color
         case .powerConnected: return Palette.positive
         case .lowBattery: return Palette.warning
+        case let .systemNotice(notice):
+            switch notice {
+            case .audio: return Palette.cyan
+            case .bluetooth, .vpn: return Palette.warning
+            case .disk: return Palette.shelf
+            case let .agent(notice): return notice.outcome == .finished ? Palette.positive : Palette.warning
+            }
         // Мятный, а не янтарный: янтарь в этом наборе означает «что-то
         // не так», а готовое обновление — хорошая новость.
         case .update: return Palette.positive

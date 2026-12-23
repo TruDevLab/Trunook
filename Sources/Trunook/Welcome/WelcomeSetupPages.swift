@@ -173,11 +173,7 @@ extension WelcomeView {
                                 .pickerStyle(.segmented)
                                 .fixedSize()
                             }
-                            Divider().overlay(Color.white.opacity(0.08))
-                            toggleRow(symbol: "video.fill", tint: WelcomePalette.violet,
-                                      title: t("Кнопки звонка в вырезе"),
-                                      detail: t("Микрофон, камера и выход, пока идёт встреча в браузере, Zoom или Телемосте"),
-                                      isOn: settings.binding(\.meetingControlsEnabled))
+
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 11)

@@ -68,7 +68,7 @@ final class WindowSnapScreen {
             $0.frame.minX != $1.frame.minX ? $0.frame.minX < $1.frame.minX : $0.frame.maxY > $1.frame.maxY
         }
         screens = ordered
-        let home = ordered.firstIndex { $0 == screen } ?? 0
+        let home = ordered.firstIndex { NotchGeometry.displayID(of: $0) == NotchGeometry.displayID(of: screen) } ?? 0
         model.homeIndex = home
         model.screenIndex = home
         model.screenNames = Self.names(ordered, home: home)
@@ -191,7 +191,7 @@ final class WindowSnapScreen {
 
     /// Курсор на экране разметки.
     func contains(_ point: CGPoint) -> Bool {
-        screen?.frame.contains(point) == true
+        screen.map { NotchScreenChoice.contains($0.frame, point) } ?? false
     }
 
     func close() {

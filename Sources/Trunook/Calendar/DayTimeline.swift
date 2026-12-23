@@ -284,6 +284,30 @@ struct DayTimeline: Equatable {
         )
     }
 
+    /// Окно длиной `span` минут с «сейчас» посередине — для ленты дня.
+    ///
+    /// На ленте едет шкала, а не отметка: «сейчас» стоит в середине,
+    /// слева прошедшее, справа будущее. Окно не по целым часам, иначе
+    /// отметка гуляла бы от середины на полчаса в обе стороны.
+    ///
+    /// У краёв суток окно упирается в полночь и отметка уходит к краю:
+    /// за полночью на этой шкале показывать нечего. Сутки здесь — 24 часа
+    /// ровно; в день перевода часов это сдвигает лишь пустой хвост окна.
+    /// День не сегодняшний — середины нет, окно встаёт как у `limited`.
+    func centered(span: Int) -> DayTimeline {
+        let span = max(60, span)
+        guard let now = currentMinute else { return limited(to: span / 60) }
+        let low = max(0, min(now - span / 2, 24 * 60 - span))
+        let high = low + span
+        return DayTimeline(
+            allDay: allDay,
+            blocks: blocks.filter { $0.endMinute > low && $0.startMinute < high },
+            startMinute: low,
+            endMinute: high,
+            currentMinute: now
+        )
+    }
+
     /// Сколько дел не попало в укороченное окно.
     func hidden(from full: DayTimeline) -> Int {
         max(0, full.blocks.count - blocks.count)

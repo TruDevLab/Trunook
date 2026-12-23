@@ -10,7 +10,6 @@ extension SettingsView {
                 modelRequiredCard(t("Сводки и слежку собирает модель."))
             }
             digestSection
-            siteWatchSection
             section(t("Панель сводок"), icon: "keyboard") {
                 HStack {
                     Text(t("Открыть сводки"))
@@ -24,6 +23,15 @@ extension SettingsView {
                 }
                 .disabled(!settings.digestEnabled && !settings.siteWatchEnabled)
             }
+        }
+    }
+
+    var sitesSettingsSection: some View {
+        Group {
+            if !settings.ollamaEnabled {
+                modelRequiredCard(t("Сводки и слежку собирает модель."))
+            }
+            siteWatchSection
         }
     }
 

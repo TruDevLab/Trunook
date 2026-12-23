@@ -19,7 +19,6 @@ enum AudioProbe {
     static func run() {
         DebugLog.write("проба звука: начали")
         listDevices()
-        probeTap()
         probeSpeech()
     }
 
@@ -36,71 +35,6 @@ enum AudioProbe {
 
     private static func names(_ devices: [AudioDevice]) -> String {
         devices.isEmpty ? "ничего" : devices.map(\.name).joined(separator: ", ")
-    }
-
-    /// Счётчик, который можно трогать с двух потоков сразу.
-    private final class Counter {
-        private let lock = NSLock()
-        private var total = 0
-
-        func add(_ count: Int) {
-            lock.lock()
-            total += count
-            lock.unlock()
-        }
-
-        var value: Int {
-            lock.lock()
-            defer { lock.unlock() }
-            return total
-        }
-    }
-
-    // MARK: - Захват звука системы
-
-    /// Поднимает отвод звука системы, слушает секунду и разбирает всё обратно.
-    ///
-    /// Секунда — не про качество, а про единственный вопрос: доходят ли
-    /// кадры вообще. Отвод, созданный без разрешения, создаётся успешно
-    /// и молча отдаёт тишину — по коду возврата этого не видно, видно
-    /// только по счётчику кадров.
-    private static func probeTap() {
-        guard #available(macOS 14.2, *) else {
-            DebugLog.write("проба звука: отводы появились в macOS 14.2, здесь старее")
-            return
-        }
-        SystemAudioTap.open { session in
-            guard let session else {
-                DebugLog.write("проба звука: отвод не поднялся — захват встречи недоступен")
-                return
-            }
-            DebugLog.write("проба звука: отвод поднят, формат "
-                + "\(Int(session.format.mSampleRate)) Гц, \(session.format.mChannelsPerFrame) кан.")
-
-            // Счётчик растёт на потоке звуковой подсистемы, а читается
-            // на главном: замок, а не просто переменная.
-            let frames = Counter()
-            session.onFrames = { frames.add($0) }
-            session.start { started in
-                guard started else {
-                    DebugLog.write("проба звука: отвод не запустился")
-                    session.close()
-                    return
-                }
-                // Ждём не блокируя главный поток: приложение живёт событиями,
-                // и сон здесь подвесил бы вырез на всё время прослушивания.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                    session.close()
-                    let count = frames.value
-                    if count > 0 {
-                        DebugLog.write("проба звука: кадров за секунду — \(count), захват работает")
-                    } else {
-                        DebugLog.write("проба звука: кадров нет. Либо не выдан доступ "
-                            + "«Запись экрана и звука системы», либо в системе сейчас тишина")
-                    }
-                }
-            }
-        }
     }
 
     // MARK: - Расшифровка

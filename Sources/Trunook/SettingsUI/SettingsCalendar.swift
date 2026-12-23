@@ -53,15 +53,6 @@ extension SettingsView {
         
 }
 
-        section(t("Управление встречей"), icon: "video") {
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(t("Кнопки встречи в вырезе"), isOn: settings.binding(\.meetingControlsEnabled))
-                hint(t("Микрофон, камера, демонстрация, рука и выход. Телемост, Meet, Zoom, Teams."))
-                hint(t("Вкладка встречи должна быть открыта."))
-            }
-            .accessibilityElement(children: .combine)
-        }
-
         if !calendar.availableCalendars.isEmpty {
             section(t("Какие календари показывать"), icon: "calendar.badge.checkmark") {
                 sourcePicker(calendar.availableCalendars, keyPath: \.enabledCalendarIDs)

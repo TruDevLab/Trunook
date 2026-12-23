@@ -19,6 +19,9 @@ public struct NowPlaying: Codable, Equatable, Sendable {
     public var playbackRate: Double?
     public var timestamp: Date?
     public var artwork: Data?
+    /// Некоторые локальные источники позволяют читать позицию, но не умеют
+    /// менять её из другого приложения. У системного источника поле пусто.
+    public var seekSupported: Bool?
 
     public init(
         title: String? = nil,
@@ -31,7 +34,8 @@ public struct NowPlaying: Codable, Equatable, Sendable {
         elapsed: Double? = nil,
         playbackRate: Double? = nil,
         timestamp: Date? = nil,
-        artwork: Data? = nil
+        artwork: Data? = nil,
+        seekSupported: Bool? = nil
     ) {
         self.title = title
         self.artist = artist
@@ -44,6 +48,7 @@ public struct NowPlaying: Codable, Equatable, Sendable {
         self.playbackRate = playbackRate
         self.timestamp = timestamp
         self.artwork = artwork
+        self.seekSupported = seekSupported
     }
 
     public var isEmpty: Bool {

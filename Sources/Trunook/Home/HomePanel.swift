@@ -17,6 +17,14 @@ struct HomeActions {
     /// `nil` — выключены и модель, и заметки: спросить некого и записать
     /// некуда.
     let ask: (() -> Void)?
+    /// Вопрос, набранный прямо в плитке: открыть команды и сразу отправить.
+    /// `nil` — модель выключена: отправлять некому, и плитка остаётся
+    /// входом в команды.
+    let askQuestion: ((String) -> Void)?
+    /// Отдать вырезу клавиатуру — щелчком в поле плитки. Главный экран
+    /// фокус не берёт, и без этого набранное ушло бы в чужое окно,
+    /// а ⌘V не дошла бы вовсе: вставка раздаётся меню активного приложения.
+    let takeKeyboard: () -> Void
     /// Команда с плитки. Выделение читается на месте, как по горячей
     /// клавише: главный экран фокус не отбирает, и оно ещё живо.
     let runCommand: (QuickCommand) -> Void
@@ -364,7 +372,7 @@ struct HomeWidgetView: View {
         case .schedule:
             ScheduleWidget(widget: widget, events: events, actions: actions)
         case .timeline:
-            TimelineWidget(widget: widget, planner: services.planner, actions: actions)
+            TimelineWidget(widget: widget, planner: services.planner, timer: services.timer, actions: actions)
         case .month:
             MonthWidget(widget: widget, planner: services.planner, actions: actions)
         case .tasks:

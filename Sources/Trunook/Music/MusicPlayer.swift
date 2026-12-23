@@ -16,6 +16,7 @@ enum MusicPlayer {
         "ru.yandex.desktop.music",
         "com.spotify.client",
         "com.tidal.desktop",
+        QobuzNowPlaying.bundleID,
         "com.deezer.deezer-desktop",
         "com.coppertino.Vox",
         "com.swinsian.Swinsian",
@@ -83,6 +84,10 @@ enum MusicPlayer {
                     DebugLog.write("музыка: не запустился — \(error.localizedDescription)")
                 } else if scriptable.contains(target) {
                     playByScript(target)
+                } else if target == QobuzNowPlaying.bundleID {
+                    // При пустой очереди Qobuz ждёт выбора трека. Панель
+                    // транспорта у него не размечена обычными кнопками AX.
+                    DebugLog.write("музыка: Qobuz открыт")
                 } else if let app {
                     pressPlay(pid: app.processIdentifier, deadline: Date().addingTimeInterval(launchTimeout))
                 }

@@ -111,6 +111,7 @@ final class OverlayRouter {
         case .shelf: return "полка"
         case .timer: return "таймер"
         case .monitor: return "нагрузка"
+        case .privacy: return "активность устройств"
         case .teleprompter: return "телесуфлер"
         case .caffeine: return "бодрость"
         case .keyboardLock: return "блокировка клавиатуры"

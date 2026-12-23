@@ -112,7 +112,7 @@ struct WelcomeAIPage: View {
                     symbol: "mic.fill",
                     tint: WelcomePalette.violet,
                     title: t("Говорить вместо печати"),
-                    detail: t("Диктовка в поле вопроса и в заметку, а запись встречи станет заметкой с расшифровкой.")
+                    detail: t("Диктовка в поле вопроса и в заметку, а аудиозаметка с микрофона сохранится с расшифровкой.")
                 )
             }
             .padding(.horizontal, 14)

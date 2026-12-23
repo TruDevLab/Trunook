@@ -39,6 +39,7 @@ struct Activity: Identifiable, Equatable {
         case powerConnected(percentage: Int)
         case powerDisconnected(percentage: Int)
         case lowBattery(percentage: Int)
+        case systemNotice(SystemNotice)
         /// Обновление скачано и проверено, осталось нажать. Номер версии
         /// строкой: плашке незачем знать про выпуск целиком.
         case update(version: String)
@@ -107,7 +108,7 @@ struct Activity: Identifiable, Equatable {
         case .writingHelp: return 3
         // Вровень с копированием: плашка полки тоже отклик на действие руками.
         case .shelf: return 3
-        case .lowBattery: return 3
+        case .lowBattery, .systemNotice: return 3
         // Вровень с копированием: это отклик на нажатие, и человек связывает
         // плашку со своим действием.
         case .caffeine: return 3
@@ -158,6 +159,7 @@ struct Activity: Identifiable, Equatable {
         // Без срока: висит, пока на полке что-то есть.
         case .shelf: return .infinity
         case .lowBattery: return 4
+        case .systemNotice: return 12
         case .weather: return 4
         // Куда дольше прочих: в плашке кнопка, и в неё надо успеть попасть
         // курсором. Четырёх секунд на это не хватает, а наведение на вырез
@@ -216,7 +218,8 @@ struct Activity: Identifiable, Equatable {
         // Напоминание и наступившее событие — из-за кнопок: не держись они
         // при наведении, до «готово» и крестика было бы не дотянуться.
         case .clipboard, .shelf, .update, .digestReady, .siteChanged, .breakReminder, .countdownReached,
-             .agentConfirm, .reminderDue, .incomingCall, .external, .writingHelp: return true
+             .agentConfirm, .reminderDue, .incomingCall, .writingHelp, .systemNotice: return true
+        case let .external(notice): return notice.actions.contains(where: notice.isLocal)
         // Плашка чашки открывает выбор срока — как полоска с отсчётом.
         case .caffeine: return true
         default: return false
@@ -248,6 +251,19 @@ enum CommandState: Equatable {
 }
 
 extension Activity.Kind {
+    var waitsForDecision: Bool {
+        switch self {
+        case .agentConfirm: return true
+        case let .external(notice): return notice.waitsForAnswer
+        default: return false
+        }
+    }
+
+    var isSystemNotice: Bool {
+        if case .systemNotice = self { return true }
+        return false
+    }
+
     /// Короткое имя для журнала отладки.
     var label: String {
         switch self {
@@ -263,6 +279,7 @@ extension Activity.Kind {
         case .powerConnected: return "зарядка подключена"
         case .powerDisconnected: return "зарядка отключена"
         case .lowBattery: return "низкий заряд"
+        case let .systemNotice(notice): return notice.label
         case .update: return "обновление"
         case .digestReady: return "сводка"
         case .siteChanged: return "сайт изменился"
@@ -282,6 +299,7 @@ final class ActivityCenter: ObservableObject {
     @Published private(set) var current: Activity?
 
     private var dismissTimer: Timer?
+    private var pendingSystemNotices: [Activity] = []
     private let settings: Settings
 
     /// Что играет прямо сейчас — для объявления о смене трека.
@@ -338,6 +356,13 @@ final class ActivityCenter: ObservableObject {
 
     func present(_ kind: Activity.Kind) {
         let activity = Activity(kind: kind)
+        if case .systemNotice = kind, let current,
+           current.priority > activity.priority || current.kind.isSystemNotice {
+            pendingSystemNotices.removeAll { $0.kind == kind || Date().timeIntervalSince($0.createdAt) > 60 }
+            pendingSystemNotices.append(activity)
+            if pendingSystemNotices.count > 8 { pendingSystemNotices.removeFirst() }
+            return
+        }
         if let current, current.priority > activity.priority {
             DebugLog.write("событие \(kind.label) отброшено: показывается более важное")
             return
@@ -406,6 +431,28 @@ final class ActivityCenter: ObservableObject {
         guard let current else { return }
         DebugLog.write("событие \(current.kind.label) убрано досрочно")
         self.current = nil
+        showPendingSystemNotice()
+    }
+
+    func removeSystemNotices(where matches: (SystemNotice) -> Bool) {
+        pendingSystemNotices.removeAll { activity in
+            guard case let .systemNotice(notice) = activity.kind else { return false }
+            return matches(notice)
+        }
+        if case let .systemNotice(notice)? = current?.kind, matches(notice) { dismiss() }
+    }
+
+    private func showPendingSystemNotice() {
+        // Другие обработчики окончания плашки могут сразу предъявить событие.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.current == nil else { return }
+            self.pendingSystemNotices.removeAll { activity in
+                guard case let .systemNotice(notice) = activity.kind else { return true }
+                return Date().timeIntervalSince(activity.createdAt) > 60 || !notice.isEnabled(in: self.settings)
+            }
+            guard !self.pendingSystemNotices.isEmpty else { return }
+            self.show(self.pendingSystemNotices.removeFirst())
+        }
     }
 
     private func show(_ activity: Activity) {
@@ -437,6 +484,7 @@ final class ActivityCenter: ObservableObject {
             DebugLog.write("событие \(activity.kind.label) истекло")
             self.current = nil
             self.expiresAt = nil
+            self.showPendingSystemNotice()
         }
         // .common, иначе таймер замирает, пока пользователь тянет ползунок
         // или держит открытым меню.

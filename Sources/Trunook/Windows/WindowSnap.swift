@@ -313,46 +313,82 @@ enum WindowSnapBoard {
 /// курсором через Универсальный доступ и запоминается его место; сдвинулось
 /// окно, а размер остался прежним — значит, его тащат за заголовок.
 /// Потянули за край — меняется и размер, и это не перенос.
+enum WindowSnapTrigger {
+    static func contains(_ point: CGPoint, notch: CGRect, screen: CGRect) -> Bool {
+        // Раньше смотрели только на активный остров и теряли точку на maxY.
+        // Нижний край соседнего экрана не должен срабатывать вместо чёлки.
+        let zone = CGRect(x: notch.minX - 60, y: notch.minY - 60,
+                          width: notch.width + 120, height: notch.height + 60)
+        return NotchScreenChoice.contains(screen, point) && NotchScreenChoice.contains(zone, point)
+    }
+}
+
 final class DraggedWindow {
-    let element: AXUIElement
-    private let origin: CGPoint
-    private let size: CGSize
+    private let id: CGWindowID
+    private let pid: pid_t
+    private let initialFrame: CGRect
     /// Окно сдвинулось с места — его несут.
     private(set) var isMoving = false
 
-    /// Окно под точкой, где его держат. Точка — в координатах AppKit.
+    /// Запоминаем окно до начала движения, по списку WindowServer. В точке
+    /// под курсором после рывка уже может оказаться строка меню или остров.
+    /// Список не требует «Записи экрана» и не обращается к чужому приложению.
     init?(pressedAt point: CGPoint) {
         guard AccessibilityAccess.isTrusted else { return nil }
-        let system = AXUIElementCreateSystemWide()
-        // Спрашиваем чужое приложение — оно может висеть. Долго ждать его
-        // на главном потоке нельзя.
-        AXUIElementSetMessagingTimeout(system, 0.2)
-        var hit: AXUIElement?
         let ax = Self.axPoint(point)
-        guard AXUIElementCopyElementAtPosition(system, Float(ax.x), Float(ax.y), &hit) == .success,
-              let hit else { return nil }
-        var pid: pid_t = 0
-        AXUIElementGetPid(hit, &pid)
-        guard pid != ProcessInfo.processInfo.processIdentifier,
-              let window = Self.window(of: hit),
-              let position = Self.position(of: window),
-              let size = Self.size(of: window)
-        else { return nil }
-        AXUIElementSetMessagingTimeout(window, 0.2)
-        element = window
-        origin = position
-        self.size = size
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+        for entry in windows {
+            guard (entry[kCGWindowLayer as String] as? Int) == 0,
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let frame = Self.bounds(of: entry), frame.contains(ax),
+                  let number = entry[kCGWindowNumber as String] as? CGWindowID,
+                  let owner = entry[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            guard owner != ProcessInfo.processInfo.processIdentifier else { return nil }
+            id = number
+            pid = owner
+            initialFrame = frame
+            return
+        }
+        return nil
     }
 
-    /// Сверить место окна. Однажды сдвинутое остаётся «несомым» до конца
-    /// нажатия: опрашивать дальше незачем.
+    private static func bounds(of entry: [String: Any]) -> CGRect? {
+        (entry[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+    }
+
+    private func currentFrame() -> CGRect? {
+        let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]] ?? []
+        guard let entry = entries.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == id }) else { return nil }
+        return Self.bounds(of: entry)
+    }
+
+    /// Сверяем только одно окно. Универсальный доступ понадобится, когда
+    /// пользователь действительно донесёт его до чёлки.
     func refresh() {
-        guard !isMoving, let position = Self.position(of: element), let now = Self.size(of: element) else { return }
-        let moved = hypot(position.x - origin.x, position.y - origin.y) >= 2
-        let resized = abs(now.width - size.width) >= 1 || abs(now.height - size.height) >= 1
-        if moved, !resized {
+        guard !isMoving, let frame = currentFrame() else { return }
+        if Self.isMove(from: initialFrame, to: frame) {
             isMoving = true
             DebugLog.write("окна: тащат окно")
+        }
+    }
+
+    static func isMove(from initial: CGRect, to current: CGRect) -> Bool {
+        let moved = hypot(current.minX - initial.minX, current.minY - initial.minY) >= 2
+        let resized = abs(current.width - initial.width) >= 1 || abs(current.height - initial.height) >= 1
+        return moved && !resized
+    }
+
+    /// Элемент того же окна, по владельцу и его настоящей рамке. Не ищем
+    /// под курсором: в чёлке он уже за пределами перетаскиваемого окна.
+    func resolve() -> AXUIElement? {
+        guard let bounds = currentFrame() else { return nil }
+        let windows = Self.windows(ofApp: pid)
+        return windows.first { window in
+            AXUIElementSetMessagingTimeout(window, 0.2)
+            guard let position = Self.position(of: window), let size = Self.size(of: window) else { return false }
+            return abs(position.x - bounds.minX) <= 2 && abs(position.y - bounds.minY) <= 2
+                && abs(size.width - bounds.width) <= 2 && abs(size.height - bounds.height) <= 2
         }
     }
 
@@ -434,17 +470,6 @@ final class DraggedWindow {
     static func axPoint(_ point: CGPoint) -> CGPoint {
         let height = NSScreen.screens.first?.frame.maxY ?? 0
         return CGPoint(x: point.x, y: height - point.y)
-    }
-
-    private static func window(of element: AXUIElement) -> AXUIElement? {
-        var role: CFTypeRef?
-        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
-        if (role as? String) == kAXWindowRole as String { return element }
-        var window: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &window) == .success,
-              let window, CFGetTypeID(window) == AXUIElementGetTypeID()
-        else { return nil }
-        return (window as! AXUIElement)
     }
 
     static func position(of element: AXUIElement) -> CGPoint? {

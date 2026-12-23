@@ -26,6 +26,19 @@ final class NotchInput {
     private let drag = DragDetector()
     /// Что-то тащат — файл, текст или окно.
     var isDragging: Bool { drag.isDragging }
+    private var primaryDragEvent = false
+    private var primaryWasPressed = false
+    /// При перетаскивании тремя пальцами физическая кнопка может быть отпущена.
+    var isPrimaryPressed: Bool {
+        NSEvent.pressedMouseButtons & 1 != 0 || (primaryDragEvent && drag.isDragging)
+    }
+    var isPrimaryDragging: Bool {
+        drag.isDragging && isPrimaryPressed
+    }
+
+    var onPrimaryDown: ((CGPoint) -> Void)?
+    var onPrimaryUp: ((CGPoint) -> Void)?
+    var onPrimaryDrag: ((CGPoint) -> Void)?
 
     /// Счёт буфера перетаскивания, пока ничего не тащат.
     private var dragPasteboardBaseline = NSPasteboard(name: .drag).changeCount
@@ -54,6 +67,9 @@ final class NotchInput {
     /// плашкой новой песни. Наведением она не считается (плашка под курсором
     /// лишь замирает), и свайп по ней прежде глотался.
     var allowsTrackSwipeWithoutHover: (() -> Bool)?
+    /// Видимая плашка под курсором, которой может принадлежать свайп вверх.
+    var activityForDismissal: (() -> UUID?)?
+    var onDismissActivity: ((UUID) -> Void)?
     /// Курсор двигается, пока открыта накладка.
     var onOverlayHover: ((CGPoint) -> Void)?
     /// Чем накладку просят закрыть.
@@ -95,6 +111,7 @@ final class NotchInput {
 
     // Накопитель горизонтального смещения для свайпа двумя пальцами.
     private var swipeOffset: CGFloat = 0
+    private var activitySwipe = ActivitySwipeDismissal()
     /// Накопитель вертикального: им панель вытягивают из мини-вида.
     private var pullOffset: CGFloat = 0
     /// Сырое натяжение раскрытой панели — сколько провели пальцами вниз.
@@ -187,16 +204,16 @@ final class NotchInput {
     private func startPolling() {
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.handleMouse(at: NSEvent.mouseLocation)
+            let location = NSEvent.mouseLocation
             let pressed = NSEvent.pressedMouseButtons & 1 != 0
+            if self.primaryWasPressed, !pressed { self.primaryDragEvent = false }
+            self.primaryWasPressed = pressed
             // До `drag.update`: кольцо и приём файлов смотрят на одну и ту же
             // кнопку, и порядок здесь важен только тем, что кольцо должно
             // узнать об отпускании тем же тиком, каким оно случилось.
-            self.updateQuickRing(pressed: pressed, at: NSEvent.mouseLocation)
-            self.drag.update(
-                isPressed: pressed,
-                at: NSEvent.mouseLocation
-            )
+            self.updateQuickRing(pressed: pressed, at: location)
+            self.drag.update(isPressed: pressed, at: location)
+            self.handleMouse(at: location)
             // Точка отсчёта — пока ничего не тащат. Не «пока кнопка отпущена»:
             // перетаскивание тремя пальцами идёт без нажатой кнопки.
             if !pressed, !self.drag.isDragging {
@@ -210,11 +227,10 @@ final class NotchInput {
     }
 
     private func installEventMonitors() {
-        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
 
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] event in
-            self?.handleMouse(at: NSEvent.mouseLocation)
-            if event.type == .leftMouseDragged { self?.drag.note() }
+            self?.handlePointerEvent(event)
             // Пока кнопка зажата, `.mouseMoved` не приходит вовсе — движение
             // едет в `.leftMouseDragged`. Без этого кольцо подсвечивало бы
             // кружок десять раз в секунду вместо каждого движения руки.
@@ -224,8 +240,7 @@ final class NotchInput {
         }
 
         if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
-            self?.handleMouse(at: NSEvent.mouseLocation)
-            if event.type == .leftMouseDragged { self?.drag.note() }
+            self?.handlePointerEvent(event)
             self?.trackQuickRing(at: NSEvent.mouseLocation)
             return event
         }) {
@@ -237,7 +252,13 @@ final class NotchInput {
         // в чужое приложение, то есть ровно на «мимо».
         if let outside = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown],
-            handler: { [weak self] _ in self?.onDismissOverlay?(.clickOutside) }
+            handler: { [weak self] event in
+                self?.onDismissOverlay?(.clickOutside)
+                if event.type == .leftMouseDown {
+                    self?.primaryDragEvent = false
+                    self?.onPrimaryDown?(event.locationInWindow)
+                }
+            }
         ) {
             monitors.append(outside)
         }
@@ -266,11 +287,24 @@ final class NotchInput {
         // отдельный тип .swipe система шлёт только когда включён системный
         // жест «Смахивание между страницами», а он есть не у всех.
         if let scroll = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel], handler: { [weak self] event in
-            self?.handleScroll(event)
-            return event
+            self?.handleScroll(event) == true ? nil : event
         }) {
             monitors.append(scroll)
         }
+    }
+
+    private func handlePointerEvent(_ event: NSEvent) {
+        let location = NSEvent.mouseLocation
+        if event.type == .leftMouseDragged {
+            primaryDragEvent = true
+            drag.note()
+            onPrimaryDrag?(location)
+        } else if event.type == .leftMouseUp {
+            primaryDragEvent = false
+            let releasedAt = event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
+            onPrimaryUp?(releasedAt)
+        }
+        handleMouse(at: location)
     }
 
     private func handleMouse(at location: CGPoint) {
@@ -292,10 +326,10 @@ final class NotchInput {
         // Пока что-то тащат, мини-вид не раскрывается: окно за заголовок
         // ведут к чёлке ради раскладок, файл — ради полки, и мини-вид
         // только встал бы поперёк.
-        let dragging = drag.isDragging && NSEvent.pressedMouseButtons & 1 != 0
+        let dragging = isPrimaryDragging
         let inside = state.isHovered
             ? host.closeTriggerRect.contains(location)
-            : host.openTriggerRect.contains(location) && !dragging
+            : NotchScreenChoice.contains(host.openTriggerRect, location) && !dragging
         if inside != state.isHovered { setHovered(inside) }
         // Поглаживание проверяется на каждом движении, а не только на смене
         // состояния: пока курсор ходит внутри выреза, наведение не меняется.
@@ -429,17 +463,21 @@ final class NotchInput {
 
     // MARK: - Свайп двумя пальцами
 
-    private func handleScroll(_ event: NSEvent) {
-        guard state.overlay == nil else { return }
-        let overTrackPlashka = !state.isHovered && allowsTrackSwipeWithoutHover?() == true
-        guard state.isHovered || overTrackPlashka else { return }
-
-        // Начало нового жеста обнуляет накопители, иначе остаток от прошлого
-        // свайпа сработал бы раньше времени.
+    private func handleScroll(_ event: NSEvent) -> Bool {
+        guard state.overlay == nil else { return false }
+        // Начало нового жеста обнуляет прежние накопители.
         if event.phase == .began || event.phase == .mayBegin {
             resetPendingSwipe()
             pullOffset = 0
         }
+        let decision = activitySwipe.update(
+            activityID: activityForDismissal?(), deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
+            inverted: event.isDirectionInvertedFromDevice, precise: event.hasPreciseScrollingDeltas,
+            phase: event.phase, momentum: event.momentumPhase, now: Date()
+        )
+        if handleActivitySwipeDecision(decision) { return true }
+        let overTrackPlashka = !state.isHovered && allowsTrackSwipeWithoutHover?() == true
+        guard state.isHovered || overTrackPlashka else { return false }
 
         // Поперёк — переключение трека, вниз — раскрытие панели. Решает
         // преобладающая ось: диагональные движения иначе делали бы и то,
@@ -451,6 +489,29 @@ final class NotchInput {
             // Тянуть вниз — раскрывать мини-вид; над плашкой его нет.
             handlePull(event)
         }
+        return false
+    }
+
+    private func handleActivitySwipeDecision(_ decision: ActivitySwipeDismissal.Decision) -> Bool {
+        switch decision {
+        case .dismiss(let id):
+            DebugLog.write("свайп вверх: закрываем плашку")
+            onDismissActivity?(id)
+            return true
+        case .consume:
+            return true
+        case .passThrough:
+            return false
+        }
+    }
+
+    /// Отладочная проба через тот же распознаватель и обработчик.
+    func debugActivitySwipeUp(id: UUID) {
+        let decision = activitySwipe.update(activityID: id, deltaX: 0, deltaY: -35, inverted: true,
+                                            precise: true, phase: .began, momentum: [], now: .now)
+        _ = handleActivitySwipeDecision(decision)
+        _ = activitySwipe.update(activityID: nil, deltaX: 0, deltaY: 0, inverted: true,
+                                 precise: true, phase: .ended, momentum: [], now: .now)
     }
 
     private func handleTrackSwipe(_ event: NSEvent) {

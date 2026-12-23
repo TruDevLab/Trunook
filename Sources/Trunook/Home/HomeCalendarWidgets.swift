@@ -310,20 +310,78 @@ struct AskWidget: View {
     let widget: HomeWidget
     @ObservedObject var settings: Settings
     let actions: HomeActions
+    @ObservedObject private var draft = AskWidgetDraft.shared
 
     var body: some View {
-        HomeTile(widget: widget, onTap: actions.ask, hint: t("Команды")) {
-            if widget.size == .small { compact } else { field }
+        // Нажатие по телу плитки отдано полю: щелчок мимо строки набора
+        // открывал бы команды, и попасть в поле было бы лотереей.
+        // Без модели поля нет, и плитка по-прежнему ведёт в команды.
+        HomeTile(
+            widget: widget,
+            onTap: widget.size != .small && actions.askQuestion != nil ? nil : actions.ask,
+            hint: t("Команды")
+        ) {
+            if widget.size == .small {
+                compact
+            } else if actions.askQuestion != nil {
+                input
+            } else {
+                field
+            }
         }
     }
 
-    /// Плитки шире клетки: полоса, похожая на поле набора.
+    /// Строка набора: пишут прямо в плитке, Enter отправляет вопрос
+    /// модели — панель команд открывается уже с ответом.
+    ///
+    /// Щелчок в поле отдаёт вырезу клавиатуру: главный экран фокус
+    /// не берёт, и без этого набор ушёл бы в окно под ним.
+    private var input: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkles")
+                .font(.system(size: NotchStyle.font(12), weight: .semibold))
+                .foregroundStyle(widget.kind.tint)
+            FocusedTextField(
+                text: $draft.text,
+                placeholder: t("Спросите модель"),
+                onSubmit: submit,
+                onFocusChange: { focused in
+                    draft.isFocused = focused
+                    if focused { actions.takeKeyboard() }
+                },
+                focusesOnAppear: false
+            )
+            .frame(height: NotchStyle.scaled(18))
+            .accessibilityLabel(t("Вопрос к ИИ"))
+            if let dictate {
+                HomeTileButton(symbol: "mic.fill", hint: t("Надиктовать вопрос"), action: dictate)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: NotchStyle.rowRadius, style: .continuous)
+                .strokeBorder(.white.opacity(draft.isFocused ? 0.34 : 0.14), lineWidth: 1)
+        )
+    }
+
+    /// Enter в поле: пустое не отправляется, набранное стирается сразу —
+    /// вопрос уже ушёл в панель команд, и в плитке ему не место.
+    private func submit() {
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let askQuestion = actions.askQuestion else { return }
+        draft.text = ""
+        askQuestion(text)
+    }
+
+    /// Без модели: полоса, похожая на поле набора, — нажатие открывает
+    /// команды и заметки.
     private var field: some View {
         HStack(spacing: 8) {
             Image(systemName: "sparkles")
                 .font(.system(size: NotchStyle.font(12), weight: .semibold))
                 .foregroundStyle(widget.kind.tint)
-            Text(settings.ollamaEnabled ? t("Спросить…") : t("Команды и заметки…"))
+            Text(t("Команды и заметки…"))
                 .font(.system(size: NotchStyle.font(12.5)))
                 .foregroundStyle(.white.opacity(NotchStyle.tertiaryOpacity))
                 .lineLimit(1)
@@ -378,4 +436,16 @@ struct AskWidget: View {
             actions.dictateQuestion()
         }
     }
+}
+
+/// Набранное в плитке «Вопрос к ИИ».
+///
+/// Отдельным объектом, а не полем плитки: `@State` в этом тулчейне
+/// недоступен, а плитку SwiftUI пересобирает при каждой перерисовке
+/// главного экрана — набранное пропадало бы на полуслове.
+final class AskWidgetDraft: ObservableObject {
+    static let shared = AskWidgetDraft()
+    @Published var text = ""
+    /// Поле в фокусе — обводка ярче, как у поля панели команд.
+    @Published var isFocused = false
 }

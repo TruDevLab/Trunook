@@ -24,7 +24,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Какой раздел показать при следующем открытии — например, из панели
     /// сводок сразу «Сводки».
     func select(_ tab: SettingsSelection.Tab) {
-        selection.tab = tab
+        selection.select(tab)
     }
 
     /// Доступы в настройках. Свой узел, а не общий со знакомством: окна
@@ -75,8 +75,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         //   defaults write com.trunook.Trunook debugSettingsTab commands
         if DebugLog.isEnabled,
            let name = UserDefaults.standard.string(forKey: "debugSettingsTab"),
-           let tab = SettingsSelection.Tab(rawValue: name) {
-            selection.tab = tab
+           let tab = SettingsSelection.Tab.named(name) {
+            selection.select(tab)
         }
 
         if let window {
@@ -144,7 +144,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // вовсе.
         window.backgroundColor = NSColor(Palette.windowBase)
         window.isOpaque = true
-        window.contentView = NSHostingView(rootView: view)
+        let hosting = NSHostingView(rootView: view)
+        hosting.sizingOptions = []
+        window.contentView = hosting
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        if let visible = screen?.visibleFrame {
+            let size = SettingsView.size
+            window.setContentSize(CGSize(width: min(size.width, visible.width), height: min(size.height, max(320, visible.height - 28))))
+        }
         window.isReleasedWhenClosed = false
         window.delegate = self
         self.window = window

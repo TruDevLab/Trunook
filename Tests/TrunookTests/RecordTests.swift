@@ -4,56 +4,6 @@ import Foundation
 import Testing
 @testable import Trunook
 
-/// Перебор звуковых устройств кнопкой в панели встречи.
-///
-/// Живой звуковой подсистемы в тестах нет, и она здесь не нужна: вся логика
-/// кнопки — в одной чистой функции, а ошибиться в ней легко ровно на краях.
-@Suite("Устройства звука")
-struct AudioDevicesTests {
-    private func device(_ uid: String, _ name: String) -> AudioDevice {
-        AudioDevice(id: AudioDeviceID(abs(uid.hashValue % 1000)), uid: uid, name: name)
-    }
-
-    private var pair: [AudioDevice] {
-        [device("a", "Динамики MacBook Pro"), device("b", "Наушники")]
-    }
-
-    @Test("Перебор идёт по кругу")
-    func поКругу() {
-        let devices = pair
-        #expect(AudioDevices.next(after: devices[0], in: devices)?.uid == "b")
-        #expect(AudioDevices.next(after: devices[1], in: devices)?.uid == "a")
-    }
-
-    /// Устройство одно — нажатие возвращает его же, а не пустоту: иначе
-    /// кнопка молча ничего не делала бы, и это читалось бы как поломка.
-    @Test("Одно устройство остаётся собой")
-    func одноУстройство() {
-        let only = [device("a", "Динамики MacBook Pro")]
-        #expect(AudioDevices.next(after: only[0], in: only)?.uid == "a")
-    }
-
-    /// Наушники выдернули: нынешнего в списке больше нет. Берём первое —
-    /// кнопку нажали, значит хотят сменить, и остаться ни с чем хуже всего.
-    @Test("Пропавшее устройство уводит к первому")
-    func пропавшееУстройство() {
-        let devices = pair
-        let gone = device("usb", "Внешняя карта")
-        #expect(AudioDevices.next(after: gone, in: devices)?.uid == "a")
-    }
-
-    @Test("Нынешнего нет вовсе — берём первое")
-    func безНынешнего() {
-        #expect(AudioDevices.next(after: nil, in: pair)?.uid == "a")
-    }
-
-    @Test("Пустой список ничего не даёт")
-    func пустойСписок() {
-        #expect(AudioDevices.next(after: nil, in: []) == nil)
-        #expect(AudioDevices.next(after: device("a", "Динамики"), in: []) == nil)
-    }
-}
-
 /// Разбор ответа модели по расшифровке.
 ///
 /// Живой модели в тесте нет, и она не нужна: разбор — чистая функция,
@@ -207,26 +157,17 @@ struct TranscriptSummaryTests {
     /// «разговор», и она достроила собеседников.
     @Test("Аудиозаметке промт запрещает выдумывать собеседников")
     func промтЗаметкиБезСобеседников() {
-        let prompt = TranscriptSummary.prompt(for: "Купить хлеб.", kind: .dictation)
+        let prompt = TranscriptSummary.prompt(for: "Купить хлеб.")
         #expect(prompt.contains("сам себе"))
         #expect(prompt.contains("собеседников нет"))
         #expect(prompt.contains("Не пиши «мы»"))
-    }
-
-    @Test("У встречи промт остаётся про разговор")
-    func промтВстречи() {
-        let prompt = TranscriptSummary.prompt(for: "Обсудили сроки.", kind: .conversation)
-        #expect(prompt.contains("расшифровка разговора"))
-        #expect(prompt.contains("что обсудили"))
-        #expect(!prompt.contains("собеседников нет"))
     }
 
     /// Оговорка нужна и при сведении длинной записи: второй заход к модели
     /// видит только пересказы кусков и без неё достроит то же самое.
     @Test("Сведение длинной записи не теряет оговорку")
     func сведениеСохраняетОговорку() {
-        let merged = TranscriptSummary.mergePrompt(for: ["Часть один.", "Часть два."],
-                                                   kind: .dictation)
+        let merged = TranscriptSummary.mergePrompt(for: ["Часть один.", "Часть два."])
         #expect(merged.contains("собеседников нет"))
     }
 
@@ -266,78 +207,6 @@ struct TranscriptSummaryTests {
     }
 }
 
-/// Панель встречи после двух новых кнопок.
-@Suite("Панель встречи")
-struct MeetingPanelTests {
-    /// Кнопок стало девять вместо шести, и ширина считается по ним же.
-    /// Проверяется не число само по себе, а то, что расчёт учитывает все
-    /// действия сразу: потолок ширины окна выреза стоит на `allCases`.
-    @Test("Ширина растёт вместе с числом кнопок")
-    func ширина() {
-        let metrics = NotchMetrics(notchWidth: 185, notchHeight: 32)
-        let six = MeetingControlsView.width(actionCount: 6, metrics: metrics)
-        let all = MeetingControlsView.width(actionCount: MeetingAction.allCases.count, metrics: metrics)
-        #expect(MeetingAction.allCases.count == 9)
-        #expect(all > six)
-    }
-
-    /// Четыре кнопки на чёлке шириной 185 давали плашку в 202 точки —
-    /// на одну шире свёрнутой формы, то есть вровень с самим вырезом.
-    @Test("Плашка встречи не уже чёлки с плечами")
-    func неУжеЧёлки() {
-        let metrics = NotchMetrics(notchWidth: 185, notchHeight: 32)
-        let floor = metrics.closed.width + ActivityLayout.overhangBeyondNotch
-        for count in 1...4 {
-            #expect(MeetingControlsView.width(actionCount: count, metrics: metrics) >= floor)
-        }
-    }
-
-    /// Своих кнопок три: две про устройства и запись. Их не ищут
-    /// на странице, и встречей они не считаются — иначе главная страница
-    /// сервиса без звонка выдавала бы себя за идущую встречу.
-    @Test("Свои кнопки на странице не ищутся")
-    func своиКнопки() {
-        let own = MeetingAction.allCases.filter(\.isOwn)
-        #expect(own == [.output, .input, .record])
-        for action in own {
-            #expect(action.labels.isEmpty)
-        }
-        #expect(!MeetingAction.copyLink.isOwn)
-    }
-
-    /// У записи значок меняется: точка — начать, квадрат — закончить.
-    /// Это единственная кнопка в ряду, где состояние говорит
-    /// о самом приложении, а не о встрече.
-    @Test("Значок записи меняется вместе с состоянием")
-    func значокЗаписи() {
-        #expect(MeetingAction.record.symbol(isOn: true)
-            != MeetingAction.record.symbol(isOn: false))
-    }
-
-    /// Устройства звука не ищутся на странице встречи, поэтому подписей
-    /// кнопок у них быть не должно: непустой список означал бы, что обход
-    /// начнёт искать их среди кнопок браузера.
-    @Test("У кнопок устройств нет подписей для поиска на странице")
-    func устройстваНеИщутся() {
-        for action in MeetingAction.allCases where action.isDevice {
-            #expect(action.labels.isEmpty)
-        }
-        #expect(MeetingAction.output.isDevice)
-        #expect(MeetingAction.input.isDevice)
-        #expect(!MeetingAction.microphone.isDevice)
-    }
-
-    /// Значок у кнопки устройства один и тот же: состояния «включено» у неё
-    /// нет, и мигать значком было бы враньём.
-    @Test("Значок устройства не зависит от состояния")
-    func значокПостоянный() {
-        for action in MeetingAction.allCases where action.isDevice {
-            #expect(action.symbol(isOn: true) == action.symbol(isOn: false))
-        }
-    }
-}
-
-/// Полоска записи в свёрнутом вырезе.
 @Suite("Полоска записи")
 struct RecordingChipTests {
     private let recording = RecordingChip(isRecording: true, showsHours: false)

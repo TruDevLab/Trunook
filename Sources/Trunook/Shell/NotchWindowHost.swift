@@ -57,6 +57,14 @@ final class NotchWindowHost {
     var geometry: NotchGeometry? { active?.geometry }
     var metrics: NotchMetrics? { active?.metrics }
 
+    /// Раскладка открывается у чёлки того экрана, куда несут окно. В режиме
+    /// «Все экраны» основное окно острова может пока оставаться на ноутбуке.
+    func geometryForWindowSnap(at point: CGPoint) -> NotchGeometry? {
+        entries.values.map(\.geometry).first {
+            WindowSnapTrigger.contains(point, notch: $0.notchRect, screen: $0.screen.frame)
+        }
+    }
+
     /// Гистерезис: раскрываем по узкой зоне выреза, а закрываем только когда
     /// курсор ушёл за пределы всей раскрытой панели. Иначе панель дёргается.
     var openTriggerRect: CGRect { active?.geometry.openTrigger ?? .zero }

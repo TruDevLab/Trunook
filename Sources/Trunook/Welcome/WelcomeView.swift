@@ -40,6 +40,10 @@ struct WelcomeView: View {
             AuroraBackground()
             VStack(spacing: 0) {
                 header
+                if model.mode == .tour {
+                    stepNavigation
+                        .padding(.top, WelcomeStyle.scaled(10))
+                }
                 Spacer(minLength: 12)
                 content
                     .frame(maxWidth: .infinity)
@@ -69,9 +73,6 @@ struct WelcomeView: View {
             Spacer(minLength: 0)
             notesButton
             languagePicker
-            if model.mode == .tour {
-                stepIndicator
-            }
         }
     }
 
@@ -147,33 +148,51 @@ struct WelcomeView: View {
         .padding(.trailing, 14)
     }
 
-    /// Полоски шагов заодно работают навигацией: вернуться к разрешениям
-    /// с последнего шага иначе можно было бы только кнопкой «Назад».
-    var stepIndicator: some View {
-        HStack(spacing: 6) {
-            ForEach(model.steps) { step in
-                let isCurrent = step == model.step
-                Button {
-                    model.go(to: step)
-                } label: {
-                    Capsule()
-                        .fill(isCurrent ? WelcomePalette.cyan
-                                        : Color.white.opacity(0.16))
-                        .frame(width: isCurrent ? 26 : 12, height: 4)
-                        .contentShape(Capsule().inset(by: -6))
+    /// Именованные группы шагов. В меню входят только шаги выбранных функций.
+    var stepNavigation: some View {
+        HStack(spacing: WelcomeStyle.scaled(12)) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: WelcomeStyle.scaled(6)) {
+                    ForEach(WelcomeModel.StepGroup.allCases) { group in
+                        let steps = group.steps(in: model.steps)
+                        let selected = model.step.group == group
+                        if !steps.isEmpty {
+                            Menu {
+                                ForEach(steps) { step in
+                                    Button { model.go(to: step) } label: {
+                                        if model.step == step {
+                                            Label(step.title, systemImage: "checkmark")
+                                        } else {
+                                            Text(step.title)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Text(group.title)
+                                    .font(.system(size: WelcomeStyle.title, weight: selected ? .semibold : .medium))
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .padding(.horizontal, WelcomeStyle.scaled(8))
+                            .padding(.vertical, WelcomeStyle.scaled(5))
+                            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? WelcomePalette.cyan.opacity(0.18) : Color.white.opacity(0.05)))
+                            .accessibilityLabel(group.title)
+                            .accessibilityValue(selected ? model.step.title : "")
+                            .accessibilityAddTraits(selected ? [.isSelected] : [])
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
-                // Внутри кнопки одна `Capsule` — выводить имя SwiftUI не из
-                // чего, и диктор произносил «кнопка» пять раз подряд. Имя
-                // берётся из самого шага, а «этот сейчас открыт» уходит
-                // в значение и признак: меняющееся имя диктор прочёл бы
-                // как другую кнопку, а не как ту же в другом состоянии.
-                .accessibilityLabel(step.title)
-                .accessibilityValue(isCurrent ? t("Текущий шаг") : "")
-                .accessibilityAddTraits(isCurrent ? [.isSelected] : [])
-                .animation(.easeOut(duration: 0.25), value: model.step)
             }
+            Spacer(minLength: 0)
+            Text(tf("Шаг %d из %d", model.steps.prefix(while: { $0.rawValue <= model.step.rawValue }).count, model.steps.count))
+                .font(.system(size: WelcomeStyle.caption, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(Color.white.opacity(0.6))
+                .fixedSize()
         }
+        .padding(.bottom, WelcomeStyle.scaled(8))
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1) }
     }
 
     // MARK: - Содержимое шага
@@ -295,29 +314,65 @@ struct WelcomeView: View {
     /// Читают этот шаг вразнобой — человек ищет то, чего не понял, — поэтому
     /// список и описание видны разом, а не сменяют друг друга.
     var featuresStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            stepTitle(t("Возможности"),
-                      subtitle: t("Выберите слева — справа расскажем подробнее."))
-            HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: WelcomeStyle.scaled(12)) {
+            Text(t("Возможности"))
+                .font(.system(size: WelcomeStyle.chapter, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .accessibilityAddTraits(.isHeader)
+            featureGroups
+            HStack(alignment: .top, spacing: WelcomeStyle.scaled(12)) {
                 featureList
-                // Описание по содержимому и прижато к верху: растянутое
-                // на всю высоту, оно оставляло под тремя строками текста
-                // пустое поле в пол-экрана.
-                VStack(spacing: 0) {
+                ScrollView(.vertical) {
                     featureDetail
-                    Spacer(minLength: 0)
+                        .padding(.bottom, 2)
                 }
             }
         }
     }
 
+    var featureGroups: some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: WelcomeStyle.scaled(5)) {
+                    ForEach(NavigationGroup.allCases) { group in
+                        let selected = group == model.feature.group
+                        Button {
+                            if let feature = WelcomeModel.Feature.features(in: group).first {
+                                model.feature = feature
+                            }
+                        } label: {
+                            Text(group.title)
+                                .font(.system(size: WelcomeStyle.caption, weight: selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? .white : Color.white.opacity(0.65))
+                                .padding(.horizontal, WelcomeStyle.scaled(10))
+                                .padding(.vertical, WelcomeStyle.scaled(7))
+                                .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.white.opacity(0.16) : .clear))
+                                .contentShape(RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? [.isSelected] : [])
+                        .id(group)
+                    }
+                }
+                .padding(3)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+            }
+            .onAppear { reader.scrollTo(model.feature.group) }
+            .onChange(of: model.feature.group) { _, group in reader.scrollTo(group) }
+        }
+    }
+
     var featureList: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 3) {
-                ForEach(WelcomeModel.Feature.allCases) { feature in
-                    featureRow(feature)
+        ScrollViewReader { reader in
+            ScrollView(.vertical) {
+                VStack(spacing: 3) {
+                    ForEach(WelcomeModel.Feature.features(in: model.feature.group)) { feature in
+                        featureRow(feature).id(feature)
+                    }
                 }
             }
+            .onAppear { reader.scrollTo(model.feature) }
+            .onChange(of: model.feature) { _, feature in reader.scrollTo(feature) }
         }
         .frame(width: WelcomeStyle.featureSidebar)
     }
@@ -337,13 +392,14 @@ struct WelcomeView: View {
                                   weight: isCurrent ? .semibold : .regular,
                                   design: .rounded))
                     .foregroundStyle(isCurrent ? Color.white : Color.white.opacity(0.65))
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
             // Плотнее обычного: разделов шестнадцать, и чем больше их видно
             // без прокрутки, тем меньше шанс, что до нужного не доберутся.
-            .padding(.vertical, 5)
+            .padding(.vertical, WelcomeStyle.scaled(8))
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isCurrent ? Color.white.opacity(0.09) : .clear)
@@ -764,10 +820,10 @@ struct WelcomeView: View {
                         size: WelcomeStyle.tile
                     )
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(t("Записать разговор"))
+                        Text(t("Аудиозаметка"))
                             .font(.system(size: WelcomeStyle.title, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white)
-                        Text(t("Клавиша начинает и заканчивает запись. Сказанное станет заметкой с пересказом и списком задач; на встрече кнопка в вырезе пишет и собеседников"))
+                        Text(t("Клавиша начинает и заканчивает запись с микрофона. Сказанное станет заметкой с пересказом и списком задач."))
                             .font(.system(size: WelcomeStyle.detail, design: .rounded))
                             .foregroundStyle(Color.white.opacity(0.55))
                             .fixedSize(horizontal: false, vertical: true)

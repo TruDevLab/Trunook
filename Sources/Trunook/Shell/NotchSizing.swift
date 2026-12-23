@@ -27,6 +27,7 @@ enum NotchPresentation: Equatable {
     case timer
     /// Нагрузка на систему.
     case monitor
+    case privacy
     /// Телесуфлер под самой чёлкой — там, где камера.
     case teleprompter
     /// Выбор срока для чашки кофе.
@@ -88,7 +89,7 @@ enum NotchPresentation: Equatable {
         switch self {
         case .activity, .preview: return true
         case .collapsed, .chip, .swiping, .voice, .quickRing, .expanded,
-             .clipboard, .assistant, .shelf, .timer, .monitor,
+             .clipboard, .assistant, .shelf, .timer, .monitor, .privacy,
              .teleprompter, .caffeine, .keyboardLock, .water, .notes, .calendar, .eventEditor, .feeds, .letter,
              .windowSwitcher:
             return false
@@ -124,7 +125,7 @@ struct NotchContent: Equatable {
     var events: [CalendarItem] = []
     var taskCount: Int = 0
     /// Сколько кнопок показывает панель встречи. Ноль — встречи нет.
-    var meetingActions = 0
+    var privacy: [PrivacyUsage] = []
     /// Сколько строк истории буфера есть в наличии.
     var clipboardRows = 0
     /// Переписка и идёт ли поток — от них зависит высота панели.
@@ -228,8 +229,13 @@ enum NotchSizing {
                 return metrics.chip(width: CaffeineChipView.width(metrics: metrics, chip: caffeine))
             }
             // Метка ниже всех: она ждёт часами и никуда не спешит.
-            guard content.feedChip != nil else { return metrics.closed }
-            return metrics.chip(width: FeedChipView.width(metrics: metrics))
+            if content.feedChip != nil {
+                return metrics.chip(width: FeedChipView.width(metrics: metrics))
+            }
+            if !content.privacy.isEmpty {
+                return metrics.chip(width: PrivacyChipView.width(metrics: metrics))
+            }
+            return metrics.closed
         case .activity:
             guard let activity = content.activity else { return metrics.closed }
             let layout = ActivityView.layout(
@@ -243,20 +249,11 @@ enum NotchSizing {
             guard ActivityView.writingOffer(for: activity.kind) != nil else { return size }
             return CGSize(width: size.width, height: size.height + WritingHelpButtons.extraHeight)
         case .preview:
-            // Во время встречи наведение показывает её кнопки: это главное,
-            // что нужно от выреза, пока идёт разговор.
-            if content.meetingActions > 0 {
-                return CGSize(
-                    width: MeetingControlsView.width(actionCount: content.meetingActions, metrics: metrics),
-                    height: MeetingControlsView.height(notchHeight: metrics.notchHeight)
-                )
-            }
-            let layout = PreviewPanel.layout(
+            return PreviewPanel.size(
                 track: content.track, event: PreviewItem.featured(content.events),
                 caffeine: content.caffeineChip, caffeineEndsAt: content.caffeineEndsAt,
                 selection: content.previewSelection, musicIdle: content.musicEnabled, metrics: metrics
             )
-            return metrics.activity(width: layout.panelWidth)
         case .swiping:
             // Нижняя панель убрана, остаётся высота самой чёлки: остров
             // расходится вширь, освобождая место под значок по краям.
@@ -340,6 +337,9 @@ enum NotchSizing {
                 width: FeedsPanel.width,
                 height: FeedsPanel.height(notchHeight: metrics.notchHeight)
             )
+        case .privacy:
+            return CGSize(width: PrivacyPanel.width(metrics: metrics),
+                          height: PrivacyPanel.height(notchHeight: metrics.notchHeight, usages: content.privacy))
         case .monitor:
             return CGSize(
                 width: MonitorPanel.width,

@@ -32,8 +32,6 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSAudioCaptureUsageDescription</key>
-	<string>Чтобы записать разговор на встрече, приложению нужен звук системы. Запись остаётся на этом компьютере.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Trunook управляет воспроизведением музыки, читает задачи из Things 3 и вкладки браузера для переключателя окон.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
@@ -43,7 +41,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Чтобы показывать погоду в вырезе, приложению нужны координаты. Наружу уходят только они, округлённые до километра.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Голосовому ассистенту нужен микрофон, чтобы услышать вопрос. Речь распознаётся на самом компьютере и наружу не уходит.</string>
+	<string>Микрофон нужен голосовому ассистенту и аудиозаметкам. Распознавание речи выполняется на самом компьютере.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSRemindersFullAccessUsageDescription</key>

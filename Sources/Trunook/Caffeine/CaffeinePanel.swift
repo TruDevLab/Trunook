@@ -76,16 +76,16 @@ struct CaffeinePanel: View {
     /// Строка состояния и переключатель закрытой крышки справа.
     private var status: some View {
         HStack(spacing: 8) {
-            Text(wake.isOn
+            Text(wake.isAutomatic ? t("Бодрость на время работы ИИ") : (wake.isOn
                  ? (wake.endsAt == nil ? t("Экран не гаснет — без ограничения") : t("Экран не гаснет"))
-                 : t("Экран гаснет как обычно"))
+                 : t("Экран гаснет как обычно")))
                 .font(.system(size: NotchStyle.rowFontSize))
                 .foregroundStyle(.white.opacity(
                     wake.isOn ? NotchStyle.primaryOpacity : NotchStyle.secondaryOpacity
                 ))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            lidSwitch
+            lidSwitch.disabled(wake.isAutomatic)
         }
         .frame(height: Self.statusHeight)
     }
@@ -115,7 +115,7 @@ struct CaffeinePanel: View {
 
     // MARK: - Цифры и шкала
 
-    /// Выбранный на шкале срок — по умолчанию полчаса (`WakeGuard.defaultMinutes`).
+    /// Выбранный на шкале срок — по умолчанию четверть часа (`WakeGuard.defaultMinutes`).
     private var draftMinutes: Int {
         min(max(wake.draftMinutes, Self.range.lowerBound), Self.range.upperBound)
     }

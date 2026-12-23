@@ -51,7 +51,7 @@ final class PermissionCenter: ObservableObject {
             case .reminders:
                 return t("Напоминания со сроком — вырез предупредит заранее.")
             case .accessibility:
-                return t("Выделенный текст для команд, кнопки онлайн-встречи, голосовой вызов, раскладка окон и переключатель по ⌘Tab.")
+                return t("Выделенный текст для команд, системные индикаторы, голосовой вызов, раскладка окон и переключатель по ⌘Tab.")
             case .microphone:
                 return t("Голосовому ассистенту — чтобы услышать вопрос.")
             case .speech:
@@ -260,11 +260,12 @@ final class PermissionCenter: ObservableObject {
         // переключатель окон им же ловит ⌘Tab и поднимает окна.
         case .accessibility:
             return settings.quickCommandsEnabled
-                || settings.meetingControlsEnabled
+                || settings.privacyIndicatorsEnabled
                 || settings.voiceEnabled
                 || settings.windowSnapEnabled
                 || settings.windowSwitcherEnabled
-        case .microphone, .speech: return settings.voiceEnabled
+        case .microphone: return settings.voiceEnabled || (settings.notesEnabled && settings.recordEnabled)
+        case .speech: return settings.voiceEnabled
         case .files: return settings.shelfEnabled
         case .location: return settings.weatherEnabled && settings.weatherSource == .location
         }

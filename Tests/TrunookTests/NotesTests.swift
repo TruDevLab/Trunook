@@ -823,8 +823,8 @@ struct AssistantInputTests {
 
         #expect(ActivityView.sideButtonCount(text, notesEnabled: true) == 1)
         #expect(ActivityView.sideButtonCount(text, notesEnabled: false) == 0)
-        // У полки крестик — и он же остаётся единственной боковой кнопкой.
-        #expect(ActivityView.sideButtonCount(.shelf(count: 2), notesEnabled: true) == 1)
+        // Плашка полки закрывается свайпом, боковых кнопок нет.
+        #expect(ActivityView.sideButtonCount(.shelf(count: 2), notesEnabled: true) == 0)
     }
 
     @Test("Плашка с кнопкой не уже плашки без неё")

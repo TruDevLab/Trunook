@@ -22,6 +22,7 @@ struct ShelfDragOut: NSViewRepresentable {
     let onClick: () -> Void
     let onReveal: () -> Void
     let onRemove: () -> Void
+    let onConvert: (() -> Void)?
 
     func makeNSView(context: Context) -> ShelfDragOutView {
         let view = ShelfDragOutView()
@@ -41,6 +42,7 @@ struct ShelfDragOut: NSViewRepresentable {
         view.onClick = onClick
         view.onReveal = onReveal
         view.onRemove = onRemove
+        view.onConvert = onConvert
         view.rebuildMenu()
     }
 }
@@ -55,6 +57,7 @@ final class ShelfDragOutView: NSView, NSDraggingSource {
     var onClick: (() -> Void)?
     var onReveal: (() -> Void)?
     var onRemove: (() -> Void)?
+    var onConvert: (() -> Void)?
 
     /// Откуда начали тянуть. Ниже порога это ещё нажатие, а не перетаскивание:
     /// без порога любое дрожание руки на плитке уносило бы файл.
@@ -154,6 +157,10 @@ final class ShelfDragOutView: NSView, NSDraggingSource {
         // с залипанием клавиш, ни головой, ни переключателем, — а «убрать
         // с полки» уносит запись, но не файл.
         menu.addItem(withTitle: t("Скопировать файл"), action: #selector(menuCopy), keyEquivalent: "")
+        if onConvert != nil {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: t("Конвертировать в…"), action: #selector(menuConvert), keyEquivalent: "")
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: t("Убрать с полки"), action: #selector(menuRemove), keyEquivalent: "")
         menu.items.forEach { $0.target = self }
@@ -171,5 +178,6 @@ final class ShelfDragOutView: NSView, NSDraggingSource {
         pasteboard.clearContents()
         pasteboard.writeObjects([item.url as NSURL])
     }
+    @objc private func menuConvert() { onConvert?() }
     @objc private func menuRemove() { onRemove?() }
 }

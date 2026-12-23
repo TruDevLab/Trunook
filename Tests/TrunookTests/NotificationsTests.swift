@@ -45,6 +45,8 @@ struct NotificationsTests {
         #expect(notice.actions.map(\.symbol) == ["arrow.up.forward.app", "eye.fill"])
         #expect(!notice.isLocal(notice.actions[0]))
         #expect(notice.isLocal(notice.actions[1]))
+        #expect(Activity(kind: .external(notice)).isInteractive)
+        #expect(ActivityView.sideButtonCount(.external(notice), notesEnabled: false) == 0)
 
         #expect(preview.actions.isEmpty)
         #expect(notice.actions[0].opensApp == false)
@@ -196,6 +198,8 @@ struct NotificationsTests {
             id: "1", source: "Сборка", title: "Выкатывать?", actions: [.yes, .no]
         )
         #expect(ActivityView.answer(for: .external(notice))?.count == 2)
+        #expect(ActivityView.sideButtonCount(.external(notice), notesEnabled: false) == 0)
+        #expect(Activity.Kind.external(notice).waitsForDecision)
         #expect(ActivityView.answer(for: .breakReminder(.water))?.count == 2)
         #expect(ActivityView.answer(for: .timer(text: "Время вышло"))?.count == 2)
 
@@ -204,6 +208,9 @@ struct NotificationsTests {
         // Сообщение без кнопок не превращается в вопрос.
         let said = ExternalNotice(id: "2", source: "Сборка", title: "Готово")
         #expect(ActivityView.answer(for: .external(said)) == nil)
+        #expect(ActivityView.sideButtonCount(.external(said), notesEnabled: false) == 0)
+        #expect(!Activity.Kind.external(said).waitsForDecision)
+        #expect(!Activity(kind: .external(said)).isInteractive)
     }
 
     @Test("Звонок Trudaybook: свои подписи кнопок, не кнопки письма")

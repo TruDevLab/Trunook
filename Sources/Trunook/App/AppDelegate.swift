@@ -66,6 +66,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("com.trunook.debug.powerConnected", #selector(testPowerConnected)),
             ("com.trunook.debug.powerDisconnected", #selector(testPowerDisconnected)),
             ("com.trunook.debug.lowBattery", #selector(testLowBattery)),
+            ("com.trunook.debug.activitySwipeUp", #selector(testActivitySwipeUp)),
+            ("com.trunook.debug.audioOutputChanged", #selector(testAudioOutputChanged)),
+            ("com.trunook.debug.audioInputChanged", #selector(testAudioInputChanged)),
+            ("com.trunook.debug.audioRouteChanged", #selector(testAudioRouteChanged)),
+            ("com.trunook.debug.bluetoothLowBattery", #selector(testBluetoothLowBattery)),
+            ("com.trunook.debug.bluetoothCriticalBattery", #selector(testBluetoothCriticalBattery)),
+            ("com.trunook.debug.vpnDisconnected", #selector(testVPNDisconnected)),
+            ("com.trunook.debug.aiWorkStart", #selector(testAIWorkStart)),
+            ("com.trunook.debug.aiWorkDone", #selector(testAIWorkDone)),
+            ("com.trunook.debug.aiWorkPermission", #selector(testAIWorkPermission)),
+            ("com.trunook.debug.externalDiskMounted", #selector(testExternalDiskMounted)),
             ("com.trunook.debug.trackChanged", #selector(testTrackChanged)),
             ("com.trunook.debug.settings", #selector(openSettings)),
             ("com.trunook.debug.welcome", #selector(openWelcome)),
@@ -105,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("com.trunook.debug.breakWater", #selector(breakWater)),
             ("com.trunook.debug.breakStretch", #selector(breakStretch)),
             ("com.trunook.debug.shelfZip", #selector(shelfZip)),
+            ("com.trunook.debug.shelfConvert", #selector(shelfConvert)),
             ("com.trunook.debug.shelfUnzip", #selector(shelfUnzip)),
             ("com.trunook.debug.shelfShare", #selector(shelfShare)),
             ("com.trunook.debug.shelfTrash", #selector(shelfTrash)),
@@ -265,10 +277,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("com.trunook.debug.invitePreview", #selector(testInvitePreview)),
             ("com.trunook.debug.musicSkip", #selector(testMusicSkip)),
             ("com.trunook.debug.musicDump", #selector(dumpMusicPlayer)),
+            ("com.trunook.debug.qobuzProbe", #selector(testQobuzProbe)),
             ("com.trunook.debug.musicStart", #selector(startMusicPlayer)),
             ("com.trunook.debug.musicLike", #selector(toggleTrackLike)),
             ("com.trunook.debug.links", #selector(testLinkExtraction)),
             ("com.trunook.debug.nextTrack", #selector(testNextTrack)),
+            ("com.trunook.debug.musicToggle", #selector(testMusicToggle)),
             ("com.trunook.debug.swipeNext", #selector(testSwipeNext)),
             ("com.trunook.debug.swipePrevious", #selector(testSwipePrevious)),
             ("com.trunook.debug.reminder", #selector(testReminderSoon)),
@@ -283,14 +297,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("com.trunook.debug.pasteProbe", #selector(probePaste)),
             ("com.trunook.debug.pasteRow", #selector(stepPasteRow)),
             ("com.trunook.debug.ollama", #selector(ollamaEcho)),
-            ("com.trunook.debug.meetingButtons", #selector(dumpMeetingButtons)),
-            ("com.trunook.debug.meetingFour", #selector(showMeetingFour)),
+
+
             ("com.trunook.debug.screenLock", #selector(lockScreenDebug)),
             ("com.trunook.debug.screenUnlock", #selector(unlockScreenDebug)),
-            ("com.trunook.debug.meetingApps", #selector(dumpMeetingApps)),
-            ("com.trunook.debug.meetingProbe", #selector(probeMeetingPress)),
-            ("com.trunook.debug.meetingHand", #selector(toggleMeetingHand)),
-            ("com.trunook.debug.meetingLink", #selector(copyMeetingLink)),
+
+
+
+
+            ("com.trunook.debug.privacyProbe", #selector(privacyProbe)),
+            ("com.trunook.debug.systemEventProbe", #selector(systemEventProbe)),
+            ("com.trunook.debug.privacyDemo", #selector(privacyDemo)),
+            ("com.trunook.debug.privacyPanel", #selector(privacyPanel)),
             ("com.trunook.debug.audioProbe", #selector(audioProbe)),
             ("com.trunook.debug.devices", #selector(dumpAudioDevices)),
             ("com.trunook.debug.recordStart", #selector(startRecording)),
@@ -351,9 +369,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(to: submenu, title: "Событие: зарядка подключена", action: #selector(testPowerConnected), key: "")
         add(to: submenu, title: "Событие: зарядка отключена", action: #selector(testPowerDisconnected), key: "")
         add(to: submenu, title: "Событие: низкий заряд", action: #selector(testLowBattery), key: "")
+        submenu.addItem(systemEventsDebugMenu())
         add(to: submenu, title: "Событие: смена трека", action: #selector(testTrackChanged), key: "")
         add(to: submenu, title: "Событие: новое письмо", action: #selector(testMailNotice), key: "")
         add(to: submenu, title: "Событие: встреча через 5 минут", action: #selector(testMeeting), key: "")
+        submenu.addItem(otherEventsDebugMenu())
+        add(to: submenu, title: "Смахнуть текущую плашку вверх", action: #selector(testActivitySwipeUp), key: "")
         add(to: submenu, title: "Мурчание", action: #selector(testPurr), key: "")
         add(to: submenu, title: "Окно знакомства", action: #selector(openWelcome), key: "")
         add(to: submenu, title: "Описание выпусков", action: #selector(openReleaseNotes), key: "")
@@ -387,6 +408,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSMenuItem(title: "Отладка", action: nil, keyEquivalent: "")
         item.submenu = submenu
         return item
+    }
+
+    private func systemEventsDebugMenu() -> NSMenuItem {
+        let menu = NSMenu()
+        add(to: menu, title: "Смена наушников", action: #selector(testAudioOutputChanged), key: "")
+        add(to: menu, title: "Смена микрофона", action: #selector(testAudioInputChanged), key: "")
+        add(to: menu, title: "Смена входа и выхода звука", action: #selector(testAudioRouteChanged), key: "")
+        add(to: menu, title: "Bluetooth: низкий заряд (15%)", action: #selector(testBluetoothLowBattery), key: "")
+        add(to: menu, title: "Bluetooth: критический заряд (5%)", action: #selector(testBluetoothCriticalBattery), key: "")
+        add(to: menu, title: "Разрыв VPN", action: #selector(testVPNDisconnected), key: "")
+        add(to: menu, title: "Подключение внешнего диска", action: #selector(testExternalDiskMounted), key: "")
+        menu.addItem(.separator())
+        add(to: menu, title: "Точка активности устройств", action: #selector(testPrivacyDot), key: "")
+        add(to: menu, title: "Панель активности устройств", action: #selector(testPrivacyDetails), key: "")
+        add(to: menu, title: "Проверить источники системных событий", action: #selector(systemEventProbe), key: "")
+        menu.addItem(.separator())
+        add(to: menu, title: "ИИ: начало работы", action: #selector(testAIWorkStart), key: "")
+        add(to: menu, title: "ИИ: работа завершена", action: #selector(testAIWorkDone), key: "")
+        add(to: menu, title: "ИИ: запрос разрешения", action: #selector(testAIWorkPermission), key: "")
+        let item = NSMenuItem(title: "Системные события", action: nil, keyEquivalent: "")
+        item.submenu = menu
+        return item
+    }
+
+    /// Образцы остальных видов плашек. Данные для примеров не заносятся в
+    /// полку, историю буфера, календарь и журнал воды.
+    private func otherEventsDebugMenu() -> NSMenuItem {
+        let menu = NSMenu()
+        let entry = ClipboardEntry(id: -1, kind: .text, text: "Пример скопированного текста",
+                                   data: nil, source: "Trunook", copiedAt: Date())
+        let callApp = CallApp(bundleID: "com.trunook.debug.call", name: "Тестовый телефон",
+                              answerTitles: [], declineTitles: [], windowHints: [])
+        let samples: [(String, Activity.Kind)] = [
+            ("Команда выполняется", .command(text: "Выполняю команду…", state: .running)),
+            ("Команда завершена", .command(text: "Команда выполнена", state: .done)),
+            ("Ошибка команды", .command(text: "Не удалось выполнить команду", state: .failed)),
+            ("Копирование в буфер", .clipboard(entry: entry)),
+            ("Файлы на полке", .shelf(count: 3)),
+            ("Таймер завершён", .timer(text: "Время вышло")),
+            ("Изменение погоды", .weather(text: "Начинается дождь", symbol: "cloud.rain")),
+            ("Бодрость включена", .caffeine(change: .on(minutes: 30))),
+            ("Бодрость выключена", .caffeine(change: .off)),
+            ("Бодрость: время вышло", .caffeine(change: .expired)),
+            ("Обновление приложения", .update(version: "9.9.9")),
+            ("Готова сводка новостей", .digestReady(entries: 7)),
+            ("Изменение на сайте", .siteChanged(name: "Наушники", text: "12 990 ₽ → 11 490 ₽", url: URL(string: "https://example.com")!)),
+            ("Наступил обратный отсчёт", .countdownReached(title: "Тестовое событие")),
+            ("Выпита вода", .waterLogged(portion: WaterVolume.standard)),
+            ("Входящий звонок", .incomingCall(CallInvite(app: callApp, caller: "Тестовый звонок", canDecline: true))),
+        ]
+        for (title, kind) in samples {
+            let item = NSMenuItem(title: title, action: #selector(showEventFromMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = kind
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        add(to: menu, title: "Предложение помощника", action: #selector(showAgentPlashka), key: "")
+        add(to: menu, title: "Наступившее напоминание", action: #selector(showReminderDue), key: "")
+        add(to: menu, title: "Вопрос от программы", action: #selector(showExternalNotice), key: "")
+        add(to: menu, title: "Помощь при письме", action: #selector(writingHelp), key: "")
+        let item = NSMenuItem(title: "Другие события", action: nil, keyEquivalent: "")
+        item.submenu = menu
+        return item
+    }
+
+    @objc private func showEventFromMenu(_ sender: NSMenuItem) {
+        guard let kind = sender.representedObject as? Activity.Kind else { return }
+        showDebugEvent(kind)
+    }
+
+    private func showDebugEvent(_ kind: Activity.Kind) {
+        // Повторный выбор в меню показывает следующую плашку сразу.
+        controller.activities.present(kind, replacing: { _ in true })
     }
 
     /// Подменю сценок: каждая — пунктом, её имя лежит в `representedObject`.
@@ -502,19 +597,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func testPowerConnected() {
-        controller.activities.present(.powerConnected(percentage: controller.battery.percentage))
+        showDebugEvent(.powerConnected(percentage: controller.battery.percentage))
     }
 
     @objc private func testPowerDisconnected() {
-        controller.activities.present(.powerDisconnected(percentage: controller.battery.percentage))
+        showDebugEvent(.powerDisconnected(percentage: controller.battery.percentage))
     }
 
     @objc private func testLowBattery() {
-        controller.activities.present(.lowBattery(percentage: settings.lowBatteryThreshold))
+        showDebugEvent(.lowBattery(percentage: settings.lowBatteryThreshold))
     }
 
+    @objc private func testAudioOutputChanged() {
+        showDebugEvent(.systemNotice(.audio(output: "AirPods Pro", input: nil)))
+    }
+
+    @objc private func testAudioInputChanged() {
+        showDebugEvent(.systemNotice(.audio(output: nil, input: "Микрофон AirPods Pro")))
+    }
+
+    @objc private func testAudioRouteChanged() {
+        showDebugEvent(.systemNotice(.audio(output: "AirPods Pro", input: "Микрофон AirPods Pro")))
+    }
+
+    @objc private func testBluetoothLowBattery() {
+        showDebugEvent(.systemNotice(.bluetooth(name: "Magic Mouse", percentage: 15)))
+    }
+
+    @objc private func testBluetoothCriticalBattery() {
+        showDebugEvent(.systemNotice(.bluetooth(name: "Magic Mouse", percentage: 5)))
+    }
+
+    @objc private func testAIWorkStart() {
+        controller.agentWork.receive(AgentHookEvent(agent: "debug", session: "demo", phase: .start))
+    }
+
+    @objc private func testAIWorkDone() {
+        var event = AgentHookEvent(agent: "debug", session: "demo", phase: .stop)
+        event.project = "Trunook"
+        event.duration = 160
+        controller.activities.dismiss()
+        controller.agentWork.receive(event)
+    }
+
+    @objc private func testAIWorkPermission() {
+        testAIWorkStart()
+        controller.activities.dismiss()
+        controller.agentWork.receive(AgentHookEvent(agent: "debug", session: "demo", phase: .ask))
+    }
+
+    @objc private func testVPNDisconnected() {
+        showDebugEvent(.systemNotice(.vpn(name: "Тестовый VPN")))
+    }
+
+    @objc private func testExternalDiskMounted() {
+        // Вымышленный BSD-идентификатор не совпадёт с реальным диском при
+        // проверке действия «Извлечь».
+        let volume = ExternalVolume(url: URL(fileURLWithPath: "/Volumes/Trunook Debug Disk", isDirectory: true),
+                                    name: "Тестовый SSD", bsdName: "debug-volume", uuid: nil)
+        showDebugEvent(.systemNotice(.disk(volume)))
+    }
+
+    @objc private func testPrivacyDot() {
+        controller.activities.dismiss()
+        controller.debugPrivacyDemo()
+    }
+
+    @objc private func testPrivacyDetails() {
+        testPrivacyDot()
+        controller.debugPrivacyPanel()
+    }
+
+    @objc private func testActivitySwipeUp() { controller.debugDismissActivity() }
+
     @objc private func testTrackChanged() {
-        controller.activities.present(.trackChanged)
+        showDebugEvent(.trackChanged)
     }
 
     @objc private func testPurr() {
@@ -541,6 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func stepShelfZones() { controller.debugStepShelfZones() }
     /// Действия разделов на пробных файлах в кэше — не на файлах человека.
     @objc private func shelfZip() { controller.debugShelfAction(.archive, unpack: false) }
+    @objc private func shelfConvert() { controller.debugShelfAction(.convert, unpack: false) }
     @objc private func shelfUnzip() { controller.debugShelfAction(.archive, unpack: true) }
     @objc private func shelfShare() { controller.debugShelfAction(.share, unpack: false) }
     @objc private func shelfTrash() { controller.debugShelfAction(.trash, unpack: false) }
@@ -840,7 +998,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Мини-вид с встречей со ссылкой — проверить кнопку «Подключиться».
     @objc private func hoverMeeting() { controller.debugHoverMeeting() }
     @objc private func hoverAsIs() { controller.debugHover() }
-    @objc private func showMeetingFour() { controller.debugMeetingFour() }
     @objc private func lockScreenDebug() { controller.debugScreenLock(true) }
     @objc private func unlockScreenDebug() { controller.debugScreenLock(false) }
     /// Ответ на ждущую плашку без мыши: проверяется не кнопка, а то,
@@ -1100,6 +1257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AXTree.dumpApp(pid: app.processIdentifier, name: app.localizedName ?? bundleID)
     }
 
+    @objc private func testQobuzProbe() { controller.music.debugQobuz() }
+
     /// То же, что нажатие на плитку «Музыка» при тишине: запустить плеер
     /// и включить музыку.
     @objc private func startMusicPlayer() { MusicPlayer.start(Settings.shared.musicPlayer) }
@@ -1131,7 +1290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ),
             colorComponents: [0.3, 0.6, 1.0]
         )
-        controller.activities.present(.meeting(item: item, minutesBefore: 5))
+        showDebugEvent(.meeting(item: item, minutesBefore: 5))
     }
 
     /// Извлечение ссылок — чистая логика с множеством краевых случаев,
@@ -1162,6 +1321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func testNextTrack() {
         controller.music.send(.nextTrack)
     }
+
+    @objc private func testMusicToggle() { controller.music.send(.togglePlayPause) }
 
     /// Свайп двумя пальцами, доведённый до конца, — без трекпада.
     @objc private func testSwipeNext() { controller.debugSwipe(.next) }
@@ -1230,45 +1391,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.debugClipboardHighlight(steps: 7)
     }
 
-    /// Снимает кнопки страницы встречи — по этому выводу калибруются подписи.
-    @objc private func dumpMeetingButtons() {
-        controller.meeting.dumpButtons()
-    }
-
-    /// Окна, кнопки и меню Zoom и Телемоста — по ним и пишется таблица
-    /// подписей для родных приложений.
-    @objc private func dumpMeetingApps() {
-        controller.meeting.dumpApps()
-    }
-
-    /// Доходит ли нажатие: подпись кнопки читается до и после.
-    ///
-    /// Успех самого нажатия ничего не значит — на веб-встрече `AXPress`
-    /// возвращал успех, а страница его не слышала. Меняется подпись —
-    /// значит, дошло. Рука выбрана нарочно: она не трогает ни звук,
-    /// ни камеру, и её видно в самом звонке.
-    @objc private func probeMeetingPress() {
-        // Рука — если она есть: она не трогает ни звук, ни камеру. У Zoom
-        // её нет вовсе (в меню её не держат), и там проверяем микрофон.
-        let action: MeetingAction = controller.meeting.availableActions.contains(.hand)
-            ? .hand
-            : .microphone
-        controller.meeting.probePress(action)
-    }
-
-    /// Поднимает и тут же опускает руку: единственное действие встречи,
-    /// которое можно проверить, не тронув звук и видео собеседников.
-    @objc private func toggleMeetingHand() {
-        controller.meeting.perform(.hand)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            self?.controller.meeting.perform(.hand)
-        }
-    }
-
-
-    @objc private func copyMeetingLink() {
-        controller.meeting.perform(.copyLink)
-    }
+    @objc private func systemEventProbe() { controller.systemEvents.debugProbe() }
+    @objc private func privacyProbe() { controller.privacy.debugProbe() }
+    @objc private func privacyDemo() { controller.debugPrivacyDemo() }
+    @objc private func privacyPanel() { controller.debugPrivacyPanel() }
 
     /// Проба захвата звука и расшифровки — тем процессом, который ими
     /// и пользуется. Из скрипта ответ был бы чужой: у него другая подпись.
@@ -1332,9 +1458,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Начинает запись встречи — микрофон и звук системы.
+    /// Начинает аудиозаметку.
     @objc private func startRecording() {
-        controller.recorder.start(withSystemAudio: true)
+        controller.recorder.start()
     }
 
     @objc private func stopRecording() {
@@ -1347,7 +1473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// а дальше проверяется всё остальное: сведение, расшифровка, пересказ
     /// и готовая заметка. Нажимать «стоп» из сессии нечем.
     @objc private func runRecording() {
-        controller.recorder.start(withSystemAudio: true)
+        controller.recorder.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             self?.controller.recorder.stop()
         }
